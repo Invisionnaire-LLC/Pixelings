@@ -1,0 +1,46 @@
+# Runs the app's and the plugin's tests on every push and pull request, on
+# a Mac, Windows and Linux, so a broken change shows long before a release:
+# lint, the unit tests, and a start of the real app (npm run smoke) that
+# fails if it can't draw its window.
+name: Test
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: host/deck/package-lock.json
+      - name: The app
+        working-directory: host/deck
+        run: |
+          npm ci --no-audit --no-fund
+          npm run lint
+          npm test
+      - name: The app starts
+        working-directory: host/deck
+        if: runner.os != 'Linux'
+        run: npm run smoke
+      - name: The app starts (on a virtual screen)
+        working-directory: host/deck
+        if: runner.os == 'Linux'
+        run: xvfb-run --auto-servernum npm run smoke
+      - name: The plugin
+        working-directory: plugin
+        run: npm test

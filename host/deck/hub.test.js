@@ -208,16 +208,16 @@ test('the Pixelings show on the Stream Deck until other displays are turned on, 
   const dir = tmp()
   const make = () => new Hub({ readAgents: () => [], readCodex: null, readGrokBot: null, castFile: path.join(dir, 'c.json'), settingsFile: path.join(dir, 's.json') })
   const hub = make()
-  assert.deepEqual(hub.outputs(), { streamdeck: true, external: false, desktop: false })
+  assert.deepEqual(hub.outputs(), { streamdeck: true, external: false, desktop: false, esp32: false })
   const told = []
   hub.on('outputs', o => told.push(o))
-  for (const [output, on] of [['main', true], ['esp32', true], ['external', 'yes'], [null, true]]) assert.equal(hub.setOutput(output, on), false)
+  for (const [output, on] of [['main', true], ['wifi', true], ['external', 'yes'], [null, true]]) assert.equal(hub.setOutput(output, on), false)
   assert.equal(hub.setOutput('external', true), true)
-  assert.deepEqual(told, [{ streamdeck: true, external: true, desktop: false }])
+  assert.deepEqual(told, [{ streamdeck: true, external: true, desktop: false, esp32: false }])
   assert.equal(hub.setOutput('streamdeck', false), true)
   assert.equal(hub.setOutput('desktop', true), true)
-  assert.deepEqual(hub.state().outputs, { streamdeck: false, external: true, desktop: true })
-  assert.deepEqual(make().outputs(), { streamdeck: false, external: true, desktop: true }, 'kept')
+  assert.deepEqual(hub.state().outputs, { streamdeck: false, external: true, desktop: true, esp32: false })
+  assert.deepEqual(make().outputs(), { streamdeck: false, external: true, desktop: true, esp32: false }, 'kept')
   // A farm turned off before, back when it had an Off, shows on automatic.
   hub.settings.farmDisplay = 'off'
   assert.equal(hub.farmDisplay(), 'auto')
@@ -312,6 +312,13 @@ test('the server serves the page and takes actions', async () => {
   assert.equal(hub.openAtLogin(), false)
   assert.equal((await post('/api/open-at-login', { on: 'no' })).status, 400)
   assert.equal((await fetch(`${base}/farm`)).status, 200)
+  const day = await (await fetch(`${base}/api/history`)).json()
+  assert.ok(Array.isArray(day.agents), 'today\'s history')
+  assert.ok(Array.isArray((await (await fetch(`${base}/api/history/days`)).json()).days))
+  assert.equal((await post('/api/install-update', {})).status, 400, 'no update to install')
+  assert.equal((await post('/api/plus-key', { on: false })).status, 200)
+  assert.equal(hub.plusKey(), false)
+  assert.equal((await post('/api/open-new', {})).status, 200)
   assert.equal((await fetch(`${base}/farm.js`)).status, 200)
   assert.equal((await fetch(`${base}/lib/farm.js`)).status, 200)
   assert.equal((await post('/api/farm-display', { display: 7 })).status, 200)
@@ -319,7 +326,9 @@ test('the server serves the page and takes actions', async () => {
   assert.equal((await post('/api/farm-display', { display: 'left' })).status, 400)
   assert.equal((await post('/api/output', { output: 'external', on: true })).status, 200)
   assert.equal(hub.outputs().external, true)
-  assert.equal((await post('/api/output', { output: 'esp32', on: true })).status, 400)
+  assert.equal((await post('/api/output', { output: 'esp32', on: true })).status, 200)
+  assert.equal(hub.outputs().esp32, true, 'the desk board')
+  assert.equal((await post('/api/output', { output: 'esp32', on: false })).status, 200)
   assert.equal(hub.desktopDisplay(), 'auto')
   assert.equal((await post('/api/desktop-display', { display: 7 })).status, 200)
   assert.equal(hub.state().desktopDisplay, 7)
@@ -614,4 +623,82 @@ test('a dismissed agent is gone everywhere until his session does something agai
   agents.pop()
   hub.refresh()
   assert.deepEqual(hub.settings.dismissed, {})
+})
+
+test('notifications for asking: on until turned off, kept in the settings', () => {
+  const { hub, dir } = makeHub([])
+  assert.equal(hub.state().notifyAsks, true)
+  assert.equal(hub.setNotifyAsks(false), true)
+  assert.equal(hub.state().notifyAsks, false)
+  for (const bad of ['no', 0, null, undefined]) assert.equal(hub.setNotifyAsks(bad), false, String(bad))
+  const again = new Hub({
+    readAgents: () => [],
+    readCodex: null,
+    readGrokBot: null,
+    castFile: path.join(dir, 'cast.json'),
+    settingsFile: path.join(dir, 'settings.json'),
+    exec: () => {},
+  })
+  assert.equal(again.notifyAsks(), false)
+})
+
+test('a newer Pixelings opens its release page, and nothing else does', () => {
+  const { hub, calls } = makeHub([])
+  assert.equal(hub.getUpdate(), false, 'no update known')
+  hub.appInfo = { ...hub.appInfo, update: { version: '9.0.0', url: 'https://evil.example/' } }
+  assert.equal(hub.getUpdate(), false)
+  const url = 'https://github.com/Invisionnaire-LLC/Pixelings/releases/tag/v9.0.0'
+  hub.appInfo = { ...hub.appInfo, update: { version: '9.0.0', url } }
+  assert.equal(hub.getUpdate(), true)
+  assert.deepEqual(calls.at(-1), ['open', url])
+  assert.deepEqual(hub.state().app.update, { version: '9.0.0', url })
+})
+
+test('the "+" and usage keys: on until turned off, in that order from the end, with the usage read', () => {
+  const { hub, calls } = makeHub([])
+  assert.deepEqual(hub.deckExtras(), [{ plus: true }, { usage: null }])
+  hub.setUsage({ key: { lines: ['5H $4.20'] } })
+  assert.deepEqual(hub.state().deckExtras[1], { usage: { lines: ['5H $4.20'] } })
+  assert.equal(hub.setPlusKey(false), true)
+  assert.equal(hub.setUsageKey(false), true)
+  assert.deepEqual(hub.state().deckExtras, [])
+  for (const bad of ['no', 0, null]) {
+    assert.equal(hub.setPlusKey(bad), false)
+    assert.equal(hub.setUsageKey(bad), false)
+  }
+  hub.openNew()
+  hub.openWaiting()
+  assert.deepEqual(calls.slice(-2), [
+    ['open', 'claude://code/new?source=desktop_action'],
+    ['open', 'claude://code/needs-input?source=desktop_action'],
+  ])
+})
+
+test('one click installs an update only when the app can, through its installer', () => {
+  const { hub } = makeHub([])
+  let ran = 0
+  assert.equal(hub.startUpdate(), false, 'no installer')
+  hub.installer = () => ran++
+  assert.equal(hub.startUpdate(), false, 'no update it can install')
+  hub.appInfo = { ...hub.appInfo, update: { version: '9.0.0' }, oneClick: true }
+  assert.equal(hub.startUpdate(), true)
+  assert.equal(ran, 1)
+})
+
+test('what each agent does goes into the history, day by day', () => {
+  const { hub } = makeHub([{ sid: 'h1', pid: 1, kind: 'working', title: 'Hist', since: 0, startedAt: 0 }])
+  const t0 = Date.now()
+  hub.refresh(t0)
+  hub.refresh(t0 + 3000)
+  const day = hub.history.day(new Date(t0).toLocaleDateString('sv'), t0 + 3000)
+  assert.ok(day.agents.some(a => a.sid === 'h1'), 'recorded')
+})
+
+test("turning a display on or off keeps the switches of displays this version doesn't know", () => {
+  const { hub } = makeHub([])
+  hub.settings.outputs = { streamdeck: true, external: false, desktop: true, esp32: false, hologram: true }
+  assert.equal(hub.setOutput('streamdeck', false), true)
+  assert.equal(hub.settings.outputs.hologram, true, 'a newer version\'s display stays on')
+  assert.equal(hub.outputs().desktop, true)
+  assert.equal(hub.outputs().streamdeck, false)
 })

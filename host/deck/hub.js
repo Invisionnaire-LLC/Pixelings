@@ -15,6 +15,7 @@ import { SCENES } from './farm.js'
 import { castFor, CAST_FILE, loadCast, moveSeat, restyle, saveCast } from './cast.js'
 import { CodexSessions } from './codex.js'
 import { GrokBotSessions } from './grokbot.js'
+import { History } from './history.js'
 import { focuser, Hosts, TERMINALS } from './host.js'
 import { BUILT_OUTPUTS, desktopSizeFrom, FARM_SIZES, farmWindowFrom, outputsFrom, STRIP_EDGES, STRIP_HEIGHTS } from './mode.js'
 import { dirs } from './paths.js'
@@ -171,10 +172,17 @@ export class Hub extends EventEmitter {
     this.cast = loadCast(castFile)
     this.settings = { brightness: Number(process.env.PIXELINGS_BRIGHTNESS ?? 70), ...this.loadSettings() }
     this.agents = []
+    // What each agent did, day by day (history.js), beside the settings.
+    this.history = new History({ dir: path.join(path.dirname(settingsFile), 'history') })
+    // Claude Code's usage (usage.js, read by main.js now and then), for the
+    // usage key and the window; null until read.
+    this.usage = null
     // What the app says about itself (main.js fills it in): its version, and
     // whether it can start at login (only the installed app can).
     this.appInfo = { version: null, loginAvailable: false }
     this.deck = { connected: false, product: null }
+    // The ESP32 desk board (board.js says): plugged in, and on which port.
+    this.board = { connected: false, port: null }
     // The screens plugged in (main.js says): { id, name, width, height, primary }.
     this.displays = []
     this.shown = ''
@@ -243,6 +251,11 @@ export class Hub extends EventEmitter {
       a.seat = this.cast[a.sid]?.seat
     }
     this.agents = agents
+    try {
+      this.history.record(agents, now)
+    } catch {
+      // History is never worth failing a read over.
+    }
     this.changed()
     return agents
   }
@@ -284,10 +297,16 @@ export class Hub extends EventEmitter {
   state() {
     return {
       deck: this.deck,
+      board: this.board,
       brightness: this.settings.brightness,
       flash: this.flashSettings(),
       hideIdle: this.hideIdle(),
       agentStarted: this.agentStarted(),
+      notifyAsks: this.notifyAsks(),
+      plusKey: this.plusKey(),
+      usageKey: this.usageKey(),
+      usage: this.usage,
+      deckExtras: this.deckExtras(),
       openAtLogin: this.openAtLogin(),
       outputs: this.outputs(),
       farmWindow: this.farmWindow(),
@@ -319,6 +338,11 @@ export class Hub extends EventEmitter {
 
   live() {
     return this.agents.map(a => a.sid)
+  }
+
+  setBoard(connected, port = null) {
+    this.board = { connected, port }
+    this.changed()
   }
 
   setDeck(connected, product = null) {
@@ -458,6 +482,74 @@ export class Hub extends EventEmitter {
     return true
   }
 
+  // The deck's own keys besides the agents (layout.js): a "+" key to start
+  // a new agent, and a key with Claude Code's usage. Both on until turned
+  // off; they take empty keys only.
+  plusKey() {
+    return this.settings.plusKey !== false
+  }
+
+  setPlusKey(on) {
+    if (typeof on !== 'boolean') return false
+    this.settings.plusKey = on
+    this.saveSettings()
+    this.changed()
+    return true
+  }
+
+  usageKey() {
+    return this.settings.usageKey !== false
+  }
+
+  setUsageKey(on) {
+    if (typeof on !== 'boolean') return false
+    this.settings.usageKey = on
+    this.saveSettings()
+    this.changed()
+    return true
+  }
+
+  // The extras for layout(), in the order they take keys from the end.
+  deckExtras() {
+    const extras = []
+    if (this.plusKey()) extras.push({ plus: true })
+    if (this.usageKey()) extras.push({ usage: this.usage?.key ?? null })
+    return extras
+  }
+
+  // Claude Code's latest usage (from main.js): the figures for the window
+  // and the usage key's lines.
+  setUsage(usage) {
+    this.usage = usage
+    this.changed()
+  }
+
+  // The "+" key: a new session in the Claude app, which asks for its folder.
+  openNew() {
+    this.opener({ url: 'claude://code/new?source=desktop_action' })
+    return true
+  }
+
+  // A long press: the Claude app's list of sessions waiting for you.
+  openWaiting() {
+    this.opener({ url: 'claude://code/needs-input?source=desktop_action' })
+    return true
+  }
+
+  // Whether a notification says so when an agent starts asking you
+  // something (main.js shows it). On until turned off.
+  notifyAsks() {
+    return this.settings.notifyAsks !== false
+  }
+
+  setNotifyAsks(on) {
+    if (typeof on !== 'boolean') return false
+    this.settings.notifyAsks = on
+    this.saveSettings()
+    this.changed()
+    return true
+  }
+
   // Where the Pixelings show (mode.js): each display on or off by itself,
   // the Stream Deck alone until changed.
   outputs() {
@@ -466,7 +558,10 @@ export class Hub extends EventEmitter {
 
   setOutput(output, on) {
     if (!BUILT_OUTPUTS.includes(output) || typeof on !== 'boolean') return false
-    this.settings.outputs = { ...this.outputs(), [output]: on }
+    // Saved switches this version doesn't know (a newer one's displays)
+    // are kept, so going back a version never turns them off.
+    const saved = typeof this.settings.outputs === 'object' && this.settings.outputs ? this.settings.outputs : {}
+    this.settings.outputs = { ...saved, ...this.outputs(), [output]: on }
     delete this.settings.mode
     this.saveSettings()
     this.emit('outputs', this.outputs())
@@ -626,6 +721,22 @@ export class Hub extends EventEmitter {
       this.opener(target.first)
       setTimeout(() => this.opener(target), VSCODE_FOCUS_MS)
     } else this.opener(target)
+    return true
+  }
+
+  // Installs a newer Pixelings in one click, through main.js's installer;
+  // true when it started (it reports its progress in appInfo).
+  startUpdate() {
+    if (typeof this.installer !== 'function' || !this.appInfo?.oneClick) return false
+    this.installer()
+    return true
+  }
+
+  // Opens the page of a newer Pixelings (appInfo.update, from main.js).
+  getUpdate() {
+    const url = this.appInfo?.update?.url
+    if (typeof url !== 'string' || !url.startsWith('https://github.com/')) return false
+    this.opener({ url })
     return true
   }
 

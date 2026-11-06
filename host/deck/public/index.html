@@ -754,6 +754,138 @@
         padding: 0;
         width: min(460px, calc(100vw - 32px));
       }
+      /* ---- History: what each agent did, and Claude Code's usage ---- */
+      .history {
+        width: min(860px, calc(100vw - 32px));
+        height: min(640px, calc(100vh - 48px));
+        max-width: none;
+        max-height: none;
+      }
+      .history-inner {
+        display: flex;
+        flex-direction: column;
+        height: 100%;
+        padding: 20px 24px;
+        gap: 14px;
+        overflow: hidden;
+      }
+      .history-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+      .history-head h2 {
+        margin: 0;
+        font-size: 18px;
+      }
+      .history-head select {
+        background: var(--surface-2);
+        border: 1px solid var(--line);
+        border-radius: 8px;
+        padding: 5px 8px;
+      }
+      .usage-row {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+        gap: 10px;
+      }
+      .usage-card {
+        background: var(--surface-2);
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        padding: 10px 12px;
+      }
+      .usage-card .label {
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .usage-card .value {
+        font-size: 20px;
+        font-variant-numeric: tabular-nums;
+      }
+      .usage-card .sub {
+        color: var(--muted);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+      .legend {
+        display: flex;
+        gap: 14px;
+        flex-wrap: wrap;
+        color: var(--muted);
+        font-size: 12px;
+      }
+      .legend span::before {
+        content: '';
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 3px;
+        margin-right: 6px;
+        vertical-align: -1px;
+        background: var(--c);
+      }
+      .history-list {
+        overflow: auto;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+        padding-right: 4px;
+      }
+      .history-agent {
+        display: grid;
+        grid-template-columns: minmax(120px, 200px) 1fr;
+        gap: 4px 14px;
+        align-items: center;
+      }
+      .history-agent .who {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+      }
+      .history-agent .who small {
+        display: block;
+        color: var(--muted);
+      }
+      .timeline {
+        position: relative;
+        height: 14px;
+        background: var(--surface-2);
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      .timeline i {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        min-width: 1px;
+      }
+      .history-agent .totals {
+        grid-column: 2;
+        color: var(--muted);
+        font-size: 12px;
+        font-variant-numeric: tabular-nums;
+      }
+      .hours {
+        display: flex;
+        justify-content: space-between;
+        color: var(--muted);
+        font-size: 11px;
+        margin-left: calc(min(200px, 30%) + 14px);
+      }
+      @media (max-width: 560px) {
+        .history-agent {
+          grid-template-columns: 1fr;
+        }
+        .history-agent .totals {
+          grid-column: 1;
+        }
+        .hours {
+          margin-left: 0;
+        }
+      }
       dialog::backdrop {
         background: rgba(0, 0, 0, 0.55);
       }
@@ -858,6 +990,7 @@
       </div>
       <div class="controls">
         <label class="bright"><span>Brightness</span><input id="brightness" type="range" min="0" max="100" aria-label="Stream Deck brightness" /></label>
+        <button id="history-open" class="btn" type="button">History</button>
         <button id="settings-open" class="btn" type="button">Settings</button>
         <dialog id="settings" class="settings" aria-labelledby="settings-title">
           <div class="settings-inner">
@@ -882,8 +1015,18 @@
                 <p id="login-hint" class="idle-hint"></p>
               </section>
               <section class="setsec">
+                <h3 class="sec-title">Notifications</h3>
+                <label class="flash-on"><input id="notify-asks" type="checkbox" />Notify me when an agent asks for permission or has a question</label>
+                <p class="idle-hint">Click the notification to open that session. Your system may ask once to let Pixelings show notifications.</p>
+              </section>
+              <section class="setsec">
                 <h3 class="sec-title">About</h3>
                 <p id="app-version" class="idle-hint"></p>
+                <div id="app-update" hidden>
+                  <p class="idle-hint"><span id="app-update-text"></span> <a id="app-update-link" href="#">See what’s new</a></p>
+                  <button id="app-update-install" class="btn primary" type="button" hidden>Install and restart</button>
+                  <p id="app-update-error" class="error" role="alert"></p>
+                </div>
               </section>
             </div>
             <div class="settings-body" role="tabpanel" data-panel="display" hidden>
@@ -904,6 +1047,12 @@
                 <h3 class="sec-title">Brightness</h3>
                 <input id="deck-brightness" class="wide-range" type="range" min="0" max="100" aria-label="Stream Deck brightness" />
                 <p class="idle-hint">How each key flashes when an agent needs you is under Flash.</p>
+              </section>
+              <section class="setsec">
+                <h3 class="sec-title">Keys</h3>
+                <label class="flash-on"><input id="plus-key" type="checkbox" />A "+" key to start a new agent</label>
+                <label class="flash-on"><input id="usage-key" type="checkbox" />A key with Claude Code's usage and cost</label>
+                <p class="idle-hint">They take the empty keys from the last one back, so an agent never loses his key to them. "+" opens a new session in the Claude app. Hold any agent's key to open the sessions waiting for you.</p>
               </section>
             </div>
             <div class="settings-body" role="tabpanel" data-panel="out-external" hidden>
@@ -974,8 +1123,12 @@
               <h2 class="panel-title">ESP32 Board</h2>
               <section class="setsec">
                 <p class="idle-hint about" data-about="esp32"></p>
-                <label class="flash-on"><input class="switch" type="checkbox" data-output="esp32" disabled />Show the Pixelings on an ESP32 board</label>
+                <label class="flash-on"><input class="switch" type="checkbox" data-output="esp32" />Show the Pixelings on the ESP32 desk board</label>
                 <p class="idle-hint" data-status="esp32"></p>
+              </section>
+              <section class="setsec">
+                <h3 class="sec-title">Setting it up</h3>
+                <p class="idle-hint">Flash the board once from the repo's firmware folder (<code>cd firmware &amp;&amp; pio run -e waveshare_amoled_216_c6 -t upload</code>; docs/board.md has the details), then plug it in over USB. Quit anything else that holds its serial port, such as a serial monitor.</p>
               </section>
             </div>
             <div class="settings-body" role="tabpanel" data-panel="flash" hidden>
@@ -1028,6 +1181,31 @@
           <button class="btn primary" type="submit" id="startNew">Start</button>
         </div>
       </form>
+    </dialog>
+
+    <dialog id="history" class="history" aria-labelledby="history-title">
+      <div class="history-inner">
+        <div class="history-head">
+          <h2 id="history-title">History</h2>
+          <div>
+            <select id="history-day" aria-label="Day"></select>
+            <button id="history-close" class="btn" type="button" aria-label="Close history">×</button>
+          </div>
+        </div>
+        <div>
+          <h3 class="sec-title">Claude Code usage</h3>
+          <div id="usage-cards" class="usage-row"></div>
+          <p id="usage-note" class="idle-hint"></p>
+        </div>
+        <div class="legend">
+          <span style="--c: var(--accent)">Working</span>
+          <span style="--c: #e6c15a">Your move</span>
+          <span style="--c: var(--ask)">Asking you</span>
+          <span style="--c: #5a8de6">Compacting</span>
+        </div>
+        <div class="hours" aria-hidden="true"><span>0:00</span><span>6:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+        <div id="history-list" class="history-list"></div>
+      </div>
     </dialog>
 
     <div id="toast" class="toast" role="status"></div>

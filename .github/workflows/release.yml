@@ -1,5 +1,5 @@
-# Builds the Pixelings downloads, a .dmg for Macs with Apple silicon and a
-# Setup .exe for Windows, each on its own system, and publishes them on a
+# Builds the Pixelings downloads, a .dmg for Macs with Apple silicon, a
+# Setup .exe for Windows and a .tar.gz for Linux, each on its own system, and publishes them on a
 # GitHub release when a version tag (v0.1.0, ...) is pushed. Run it by hand
 # from the Actions tab to only build them (they are kept as the run's
 # artifacts).
@@ -19,7 +19,7 @@ jobs:
       # One system failing still lets the other finish, to see both.
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        os: [macos-latest, windows-latest, ubuntu-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -32,7 +32,11 @@ jobs:
           cache: npm
           cache-dependency-path: host/deck/package-lock.json
       - run: npm ci --no-audit --no-fund
+      - run: npm run lint
       - run: npm test
+      - name: The plugin's tests
+        working-directory: plugin
+        run: npm test
       - name: Inno Setup, for the Windows installer
         if: runner.os == 'Windows'
         shell: pwsh
@@ -40,7 +44,46 @@ jobs:
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
             choco install innosetup -y --no-progress
           }
+      # With the repo's MAC_CERT_P12 secret (a Developer ID Application
+      # certificate, base64) and MAC_CERT_PASSWORD, the Mac app is signed for
+      # real. Apple notarizes it with an App Store Connect API key
+      # (APPLE_API_KEY_P8, the .p8's text, APPLE_API_KEY_ID and
+      # APPLE_API_ISSUER), or else an Apple ID (APPLE_ID, APPLE_TEAM_ID and
+      # APPLE_APP_PASSWORD). Without them it is signed ad hoc, as before.
+      - name: The Developer ID, for signing the Mac app
+        if: runner.os == 'macOS'
+        env:
+          MAC_CERT_P12: ${{ secrets.MAC_CERT_P12 }}
+          MAC_CERT_PASSWORD: ${{ secrets.MAC_CERT_PASSWORD }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          if [ -z "$MAC_CERT_P12" ]; then
+            echo "No Developer ID: the app is signed ad hoc"
+            exit 0
+          fi
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password="$(openssl rand -hex 16)"
+          echo "$MAC_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -P "$MAC_CERT_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple: -k "$keychain_password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          identity="$(security find-identity -v -p codesigning "$keychain" | grep -o '"Developer ID Application: [^"]*"' | head -1 | tr -d '"')"
+          echo "APPLE_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          if [ -n "$APPLE_API_KEY_P8" ]; then
+            printf '%s\n' "$APPLE_API_KEY_P8" > "$RUNNER_TEMP/notary.p8"
+            echo "APPLE_API_KEY=$RUNNER_TEMP/notary.p8" >> "$GITHUB_ENV"
+          fi
       - run: npm run release
+        env:
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
       - uses: actions/upload-artifact@v7
         with:
           name: pixelings-${{ runner.os }}
@@ -61,15 +104,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
+          MAC_SIGNED: ${{ secrets.MAC_CERT_P12 != '' }}
         # Releases here are immutable once published, so the release is made
-        # as a draft, gets its files, and only then is published.
+        # as a draft, gets its files (and SHA256SUMS, which the app checks a
+        # one-click update against), and only then is published.
         run: |
+          (cd downloads && sha256sum Pixelings-* > SHA256SUMS)
+          if [ "$MAC_SIGNED" = "true" ]; then
+            first_open="The Mac app is signed and notarized by Apple. On Windows, if SmartScreen stops it, click More info > Run anyway."
+          else
+            first_open="The apps are not signed with a paid certificate yet. On a Mac, the first time it opens go to System Settings > Privacy & Security and click Open Anyway. On Windows, if SmartScreen stops it, click More info > Run anyway."
+          fi
           gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" \
             --draft \
             --title "Pixelings $TAG" \
             --generate-notes \
-            --notes "Download **Pixelings-mac-arm64.dmg** (Macs with Apple silicon) or **Pixelings-windows-x64-setup.exe** (Windows), then add the Claude Code plugin as the README shows.
+            --notes "Download **Pixelings-mac-arm64.dmg** (Macs with Apple silicon), **Pixelings-windows-x64-setup.exe** (Windows) or **Pixelings-linux-x64.tar.gz** (Linux: unpack it and run install-linux.sh), then add the Claude Code plugin as the README shows. Already running Pixelings 0.2.0 or newer? It offers the update in its menu.
 
-          The apps are not signed with a paid certificate yet. On a Mac, the first time it opens go to System Settings > Privacy & Security and click Open Anyway. On Windows, if SmartScreen stops it, click More info > Run anyway."
+          $first_open"
           gh release upload "$TAG" downloads/* --clobber
           gh release edit "$TAG" --draft=false --latest

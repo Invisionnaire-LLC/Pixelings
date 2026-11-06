@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v0.2.0 — 2026-11-05
 
 1. VS Code sessions open themselves, not just their folder — *requested by Adrian*
    - Pressing a VS Code session's key (or Open session in the window) now brings up that session's Claude tab in VS Code. It used to only bring the folder's window forward, which looked like nothing happened when several sessions shared a folder.
@@ -22,6 +22,28 @@
    - Settings › Display › Desktop puts the Pixelings straight on your desktop, with nothing behind them. They walk along the bottom of your main screen (or one you pick), just above the Dock or the taskbar, over your windows and on every desktop. Click one to open its session, or drag it along the bottom when it's in the way of something; hovering does nothing, and a click anywhere they aren't goes to whatever is under them, so a text box between two of them works as usual. They stay behind the window you're using, and one that asks you something comes to the front until you answer it; or keep them all on top. Their context bars are hidden there unless you turn them on, and a Size slider makes them smaller or bigger (1× to 3×). Turn on Grow with context and each one grows as its context fills, up to twice its size when full, and shrinks back when it compacts. External Monitor is now called Scene, as it can go on any screen.
 10. Dismiss a Pixeling — *requested by Adrian*
    - Right-click a Pixeling on the Desktop or in the Scene and choose Dismiss. Whatever he was showing (stuck compacting, say) is cleared and he leaves every display, the Stream Deck too, until his session does something again.
+11. A notification when an agent asks for you — *requested by Adrian*
+   - When an agent asks for permission or has a question, a notification says so, with the session's name, for when the deck is out of sight. Click it to open that session; it goes away once he's answered. Settings › General turns it off.
+12. Updates in one click — *requested by Adrian*
+   - Now and then the installed app looks for a newer release. When there is one, the menu bar's menu and Settings › General offer it: one click downloads it, checks it against the release's checksum (and on a Mac that Apple signed it for the same team), puts it in place of the old app and starts it again. If anything goes wrong the old app stays, and its page is a click away.
+13. Linux — *requested by Adrian*
+   - A Linux download (x64) comes with each release: unpack it and run install-linux.sh, which installs it for you and lets it use the Stream Deck without root. It lives in the system tray and starts at login like on the other systems. It's new and less tested than the Mac and Windows apps.
+14. A permission prompt never shows as working
+   - The plugin's hooks run side by side, so a tool's start could land after the permission request that followed it and turn the key back to WORKING. Each session's hooks now take turns with its file, and an older event never writes over a newer one.
+15. Steadier labels over busy Pixelings in the Scene and on the Desktop
+   - The label over a working, done or compacting Pixeling no longer gets narrower and wider as its dots run. A shopper's bag now comes in all six colours, and an empty ?hour= no longer holds the sky at midnight.
+16. Signed and notarized for the Mac — *requested by Adrian*
+   - The Mac app and its disk image are signed with Invisionnaire's Developer ID and notarized by Apple, so it opens without macOS's warning or Open Anyway. Tests, lint and a start of the real app now run on every push, on a Mac, Windows and Linux.
+17. A "+" key and a long press — *requested by Adrian*
+   - The deck's last empty key is a "+": press it for a new session in the Claude app. Hold any agent's key to open the Claude app's sessions waiting for you. A press now acts when you let go, so a hold isn't also a press.
+18. Claude Code's usage on a key — *requested by Adrian*
+   - The next empty key shows this 5-hour block's cost and when it resets, and the last 7 days' cost and tokens, read from Claude Code's own transcripts (at API prices, for the same tokens). It turns red when a plan limit is 90% used, when Claude Code has told it. Settings › Display › Stream Deck turns either key off.
+19. History — *requested by Adrian*
+   - A History button in the window shows each day's agents, with a timeline of when each was working, waiting for you, asking and compacting, how long in all, and Claude Code's usage. A month is kept.
+20. The ESP32 desk board — *requested by Adrian*
+   - Settings › Display › ESP32 Board puts the Pixelings on the Waveshare ESP32-C6 AMOLED board on your desk, over USB. It shows the agent asking you something (the one asking longest first), else the one busy last, with his name and how many others there are; tap him to open his session, or beside him for the next one. Its firmware is back in the repo (firmware/, with docs/board.md on flashing it). It's new and not yet tried on the board itself.
+21. The side panel no longer shows a stray "null"
+   - Under a Clawd's backgrounds, the panel showed the word null where a Codex dot's section would be.
 
 ## v0.1.3 — 2026-10-25
 

@@ -1,7 +1,8 @@
 ; The Windows installer for the GitHub release: what install-app.ps1 does,
 ; as a Setup .exe. Installs Pixelings for this user (no admin needed) with a
 ; Start menu shortcut and starts it; Apps & features can remove it. The app
-; then starts at login by itself (its tray menu has the switch).
+; then starts at login by itself (its tray menu has the switch). Run silently
+; (/VERYSILENT, by the app's one-click update) it starts the app again too.
 ;
 ; Built by `npm run release` (build-app.js), which passes AppVersion,
 ; SourceDir (the packaged app), OutputDir and OutputName.
@@ -39,6 +40,9 @@ Name: "{userprograms}\Pixelings"; Filename: "{app}\Pixelings.exe"; Comment: "Pix
 
 [Run]
 Filename: "{app}\Pixelings.exe"; Description: "Start Pixelings"; Flags: nowait postinstall skipifsilent
+; A silent install is the app updating itself (updater.js): it quit for the
+; installer, so the new one starts again by itself.
+Filename: "{app}\Pixelings.exe"; Flags: nowait; Check: WizardSilent
 
 [UninstallRun]
 Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM Pixelings.exe"; Flags: runhidden; RunOnceId: "QuitPixelings"

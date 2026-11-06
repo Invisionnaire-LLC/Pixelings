@@ -8,10 +8,10 @@ const EDGE = { id: 3, name: 'XENEON EDGE', width: 2560, height: 720, primary: fa
 const DECK = { connected: true, product: 'Stream Deck MK.2' }
 
 test('the Stream Deck is on until changed; an old External Monitor mode turns the farm on instead', () => {
-  assert.deepEqual(outputsFrom({}), { streamdeck: true, external: false, desktop: false })
-  assert.deepEqual(outputsFrom({ mode: 'external' }), { streamdeck: false, external: true, desktop: false })
-  assert.deepEqual(outputsFrom({ mode: 'external', outputs: { streamdeck: true, external: true } }), { streamdeck: true, external: true, desktop: false })
-  assert.deepEqual(outputsFrom({ outputs: { streamdeck: 'yes', desktop: true } }), { streamdeck: false, external: false, desktop: true })
+  assert.deepEqual(outputsFrom({}), { streamdeck: true, external: false, desktop: false, esp32: false })
+  assert.deepEqual(outputsFrom({ mode: 'external' }), { streamdeck: false, external: true, desktop: false, esp32: false })
+  assert.deepEqual(outputsFrom({ mode: 'external', outputs: { streamdeck: true, external: true } }), { streamdeck: true, external: true, desktop: false, esp32: false })
+  assert.deepEqual(outputsFrom({ outputs: { streamdeck: 'yes', desktop: true } }), { streamdeck: false, external: false, desktop: true, esp32: false })
 })
 
 test('each display says whether it shows, and where', () => {
@@ -22,7 +22,9 @@ test('each display says whether it shows, and where', () => {
   assert.equal(outputStatus({ ...both, displays: [MAIN] }, 'external').text, 'No external screen for the farm')
   assert.equal(outputStatus({ ...both, displays: [MAIN], farmDisplay: 3 }, 'external').text, "The farm's screen isn't plugged in")
   assert.deepEqual(outputStatus({ ...both, outputs: { streamdeck: false } }, 'streamdeck'), { on: false, live: null, text: 'Off' })
-  assert.deepEqual(outputStatus(both, 'esp32'), { on: false, live: null, text: 'Coming' })
+  assert.deepEqual(outputStatus(both, 'esp32'), { on: false, live: null, text: 'Off' })
+  assert.deepEqual(outputStatus({ outputs: { esp32: true } }, 'esp32'), { on: true, live: null, text: 'No desk board plugged in' })
+  assert.deepEqual(outputStatus({ outputs: { esp32: true }, board: { connected: true } }, 'esp32').text, 'Showing on the desk board')
   // The Desktop is on the main screen until another is picked.
   const desk = { outputs: { desktop: true }, displays: [MAIN, EDGE], desktopDisplay: 'auto' }
   assert.deepEqual(outputStatus(desk, 'desktop'), { on: true, live: 'Built-in Retina Display', text: 'Showing on Built-in Retina Display' })

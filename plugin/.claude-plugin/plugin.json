@@ -1,7 +1,7 @@
 {
   "name": "pixelings",
   "description": "Tells Pixelings what every Claude Code session is doing (working, asking for permission or a question, your move, compacting) and how full its context is, so each one shows as its own little pixel character on your Stream Deck.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "Invisionnaire"
   },

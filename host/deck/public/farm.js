@@ -12,9 +12,39 @@
 // they are kept on top, that window is among your windows, and those
 // asking you something show instead in a second one over every window
 // (?desktop=front), standing where they stood, until they don't.
-import { ARRIVE_MS, atDoor, desktopLayout, Farm, FARM_H, farmLayout, farmRandom, FEET, LEAVE_MS, SCENES } from '/lib/farm.js'
+import { ARRIVE_MS, atDoor, desktopLayout, Farm, farmLayout, farmRandom, FEET, LEAVE_MS } from '/lib/farm.js'
+import {
+  actorAlpha,
+  arrivalDrop,
+  atChip as atChipOf,
+  chipBox as chipBoxOf,
+  clockHands,
+  contextColor,
+  contextFill,
+  easeGrowth,
+  frontActors,
+  frontList as frontListOf,
+  hash as worldHash,
+  hourOf,
+  inFront,
+  lerp,
+  liveTaps,
+  menuAt,
+  nearBox,
+  nextScene,
+  pageScale,
+  pingpongBall,
+  pingpongPartner,
+  sceneFor,
+  skyAt as skyAtHour,
+  sunOrMoon,
+  DOTTED,
+  tagBox,
+  tagWord,
+  TAP_MS,
+} from '/lib/farmpage.js'
 import { DESKTOP_SIZES, desktopGrowth } from '/lib/mode.js'
-import { fitWords, GLYPHS, heat, heatColor, keyLabel, renderFigure, SIZE } from '/lib/render.js'
+import { GLYPHS, renderFigure, SIZE } from '/lib/render.js'
 
 const canvas = document.getElementById('farm')
 const g = canvas.getContext('2d')
@@ -42,7 +72,6 @@ let bgKey = ''
 const taps = []
 
 const rgba = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`
-const lerp = (a, b, t) => a.map((v, i) => Math.round(v + (b[i] - v) * t))
 const rect = (ctx, x, y, w, h, c, a = 1) => {
   ctx.fillStyle = rgba(c, a)
   ctx.fillRect(Math.round(x), Math.round(y), Math.round(w), Math.round(h))
@@ -54,10 +83,7 @@ const oval = (ctx, cx, cy, rx, ry, c, a = 1) => {
   }
 }
 // The same number every time for n (and the world's seed): 0 to 1.
-const hash = n => {
-  const v = Math.sin(n * 127.1 + L.seed * 311.7) * 43758.5453
-  return v - Math.floor(v)
-}
+const hash = n => worldHash(L.seed, n)
 const BLACK = [0, 0, 0]
 const WHITE = [255, 255, 255]
 const NIGHT = [10, 16, 52]
@@ -77,34 +103,8 @@ function text(ctx, str, cx, top, c, a = 1) {
 
 // ---- The sky through the day ----
 
-const SKIES = {
-  night: { top: [8, 12, 34], low: [30, 40, 82], tint: 0.5 },
-  dawn: { top: [70, 88, 160], low: [250, 172, 122], tint: 0.15 },
-  day: { top: [86, 158, 230], low: [182, 222, 246], tint: 0 },
-  dusk: { top: [62, 60, 132], low: [246, 142, 102], tint: 0.22 },
-}
-const DAY = [
-  [0, 'night'],
-  [5.5, 'night'],
-  [6.5, 'dawn'],
-  [8, 'day'],
-  [17.5, 'day'],
-  [19, 'dusk'],
-  [20.5, 'night'],
-  [24, 'night'],
-]
-
-// The sky at `date`'s hour, from the keyframes either side of it.
-function skyAt(date) {
-  const h = HOUR !== null && Number(HOUR) >= 0 && Number(HOUR) < 24 ? Number(HOUR) : date.getHours() + date.getMinutes() / 60
-  const i = DAY.findIndex(([at], k) => h >= at && h < DAY[k + 1][0])
-  const [a, an] = DAY[i]
-  const [b, bn] = DAY[i + 1]
-  const t = (h - a) / (b - a)
-  const A = SKIES[an]
-  const B = SKIES[bn]
-  return { hour: h, top: lerp(A.top, B.top, t), low: lerp(A.low, B.low, t), tint: A.tint + (B.tint - A.tint) * t }
-}
+// The sky at `date`'s hour, or the one ?hour= holds it at (farmpage.js).
+const skyAt = date => skyAtHour(hourOf(date, HOUR))
 
 // ---- The farm, drawn once for each sky ----
 
@@ -126,11 +126,7 @@ function paintFarm(ctx, sky) {
   } else for (let i = 0; i < 180; i++) r()
 
   // The sun crosses from six to half past seven; the moon the rest.
-  const day = (sky.hour - 6) / 13.5
-  const sun = day >= 0 && day <= 1
-  const p = sun ? day : ((sky.hour + 24 - 19.5) % 24) / 10.5
-  const bx = w * (0.08 + 0.84 * p)
-  const by = horizon - Math.sin(p * Math.PI) * (horizon - 16)
+  const { sun, x: bx, y: by } = sunOrMoon(sky.hour, w, horizon)
   if (sun) {
     rect(ctx, bx - 9, by - 9, 18, 18, [255, 236, 150], 0.25)
     rect(ctx, bx - 7, by - 6, 14, 12, [255, 226, 120])
@@ -495,7 +491,7 @@ const GOODS = {
     oval(ctx, x + ww - 9, y + hh - 16, 6, 7, [176, 120, 70])
     oval(ctx, x + ww - 9, y + hh - 26, 5, 4, [176, 120, 70])
   },
-  SHOES(ctx, x, y, ww, hh) {
+  SHOES(ctx, x, y, ww, _hh) {
     for (let r = 0; r < 3; r++) {
       const sy = y + 14 + r * 13
       rect(ctx, x, sy + 4, ww, 1, [200, 200, 206])
@@ -516,7 +512,7 @@ const GOODS = {
       rect(ctx, cx + 2, y + 28, 10, 3, [30, 30, 40])
     }
   },
-  BOOKS(ctx, x, y, ww, hh) {
+  BOOKS(ctx, x, y, ww, _hh) {
     for (let r = 0; r < 3; r++) {
       const sy = y + 6 + r * 15
       for (let bx = x + 2; bx < x + ww - 3; ) {
@@ -562,7 +558,7 @@ const GOODS = {
     oval(ctx, x + ww / 2, y + hh - 8, 14, 3, [236, 180, 70])
     for (let k = 0; k < 5; k++) rect(ctx, x + ww / 2 - 9 + k * 4, y + hh - 9 + (k % 2), 2, 2, [200, 50, 40])
   },
-  MUSIC(ctx, x, y, ww, hh) {
+  MUSIC(ctx, x, y, _ww, _hh) {
     for (let i = 0; i < 3; i++) {
       const gx = x + 10 + i * 18
       const c = BOOKS[(i * 2) % 6]
@@ -854,9 +850,7 @@ function officeMoving(now) {
   oval(g, c.x, cy, 9, 9, [90, 80, 70])
   oval(g, c.x, cy, 8, 8, [250, 250, 246])
   for (const [dx, dy] of [[0, -7], [7, 0], [0, 6], [-7, 0]]) rect(g, c.x + dx, cy + dy, 1, 1, [90, 80, 70])
-  const d = new Date(now)
-  const m = (d.getMinutes() / 60) * Math.PI * 2
-  const hr = (((d.getHours() % 12) + d.getMinutes() / 60) / 12) * Math.PI * 2
+  const { hour: hr, minute: m } = clockHands(new Date(now))
   line(g, c.x, cy, Math.round(c.x + Math.sin(hr) * 4), Math.round(cy - Math.cos(hr) * 4), [30, 30, 34])
   line(g, c.x, cy, Math.round(c.x + Math.sin(m) * 6), Math.round(cy - Math.cos(m) * 6), [30, 30, 34])
   rect(g, c.x, cy, 1, 1, [200, 50, 50])
@@ -919,12 +913,10 @@ const TAG = {
 // Over his head: what he is doing, or idle, his name.
 function tag(a, now, drop) {
   const agent = a.agent
-  let word = agent.kind === 'idle' ? fitWords((agent.title ?? '').toUpperCase(), 18) : keyLabel(agent)
-  if (['working', 'done', 'compacting'].includes(agent.kind)) word += '.'.repeat(Math.floor(now / 400) % 4)
-  const width = word.replace(/\.+$/, '...').length * 6 + 3
+  const word = tagWord(agent, now)
   const y = Math.round(a.y - 50 + drop)
   // Kept on the screen at its edges.
-  const cx = Math.min(L.w - width / 2 - 1, Math.max(width / 2 + 1, a.x))
+  const { width, cx } = tagBox(word, a.x, L.w, DOTTED.includes(agent.kind))
   rect(g, cx - width / 2, y, width, 10, TAG[agent.kind] ?? BLACK, TAG[agent.kind] ? 0.92 : 0.45)
   text(g, word, cx + 1, y + 2, [10, 10, 14], 0.6)
   text(g, word, cx, y + 1, [245, 245, 245])
@@ -938,10 +930,10 @@ function contextBar(a, now) {
   const w = 28
   const x = Math.round(a.x - w / 2)
   const y = Math.round(a.y + 5)
-  const color = heat(pct) >= 4 && now % 700 >= 350 ? [255, 130, 100] : heatColor(pct)
+  const color = contextColor(pct, now)
   rect(g, x - 1, y - 1, w + 2, 5, [10, 10, 14], 0.8)
   rect(g, x, y, w, 3, [45, 45, 50])
-  rect(g, x, y, Math.max(1, Math.round((w * Math.min(100, pct)) / 100)), 3, color)
+  rect(g, x, y, contextFill(pct, w), 3, color)
 }
 
 function line(ctx, x0, y0, x1, y1, c, a = 1) {
@@ -991,18 +983,15 @@ function props(a, now) {
     rect(g, x + dir * 14 - 2, y - 21, 5, 5, [210, 50, 50])
     rect(g, x + dir * 14, y - 16, 1, 3, [120, 80, 40])
     // One ball between the two of them: the one on the left serves it.
-    const other = L.spots.findIndex(o => o.kind === 'pingpong' && o !== spot)
-    const partner = other >= 0 && farm.taken.has(other) && farm.actors.get(farm.taken.get(other))?.activity === 'pingpong'
+    const partner = pingpongPartner(farm, spot)
     if (dir === 1 || !partner) {
-      const p = (now % 1400) / 1400
-      const t = partner ? (p < 0.5 ? p * 2 : 2 - p * 2) : p < 0.5 ? p : 1 - p
+      const { t, hop } = pingpongBall(now, partner)
       const bx = x + dir * (15 + t * 70)
-      const hop = Math.abs(Math.sin(t * Math.PI * 2)) * 10
       rect(g, bx, y - 17 - hop, 2, 2, WHITE)
     }
   } else if (a.activity === 'shop') {
     // A bag of what he bought, and a heart for what is in the window.
-    const c = BOOKS[Math.floor(hash(a.sid.length * 13 + a.sid.charCodeAt(0)) * 5)]
+    const c = BOOKS[Math.floor(hash(a.sid.length * 13 + a.sid.charCodeAt(0)) * BOOKS.length)]
     rect(g, x + 12, y - 14, 7, 8, c)
     rect(g, x + 13, y - 16, 1, 2, c)
     rect(g, x + 17, y - 16, 1, 2, c)
@@ -1047,15 +1036,9 @@ function props(a, now) {
 }
 
 function drawActor(a, now) {
-  let alpha = 1
-  let drop = 0
   const since = now - a.born
-  if (since < ARRIVE_MS) {
-    const t = since / ARRIVE_MS
-    drop = -70 * (1 - t) ** 2
-    alpha = Math.min(1, t * 3)
-  }
-  if (a.leftAt !== null) alpha = Math.max(0, 1 - (now - a.leftAt) / LEAVE_MS)
+  const drop = arrivalDrop(since)
+  const alpha = actorAlpha(a, now)
 
   const asking = a.agent.kind === 'ask'
   // His shadow; red and pulsing when he asks.
@@ -1103,8 +1086,7 @@ function drawActor(a, now) {
 // them; his label over his head however big he has grown.
 function drawLabels(a, now) {
   if (a.leftAt !== null) return
-  const since = now - a.born
-  const drop = since < ARRIVE_MS ? -70 * (1 - since / ARRIVE_MS) ** 2 : 0
+  const drop = arrivalDrop(now - a.born)
   tag(a, now, drop - 50 * (grown(a) - 1))
   contextBar(a, now)
 }
@@ -1131,7 +1113,7 @@ canvas.addEventListener('pointerdown', async e => {
   }
   if (DESKTOP) return
   if (atChip(x, y)) {
-    const next = SCENES[(SCENES.indexOf(L.scene) + 1) % SCENES.length]
+    const next = nextScene(L.scene)
     taps.push({ x, y: 76, at: performance.now(), word: next.toUpperCase() })
     post('/api/farm-scene', { scene: next })
     return
@@ -1233,8 +1215,7 @@ let menuSeen = 0
 const MENU_IDLE_MS = 2500
 
 function overMenu(cx, cy) {
-  const r = menu.getBoundingClientRect()
-  return cx >= r.left - 4 && cx <= r.right + 4 && cy >= r.top - 4 && cy <= r.bottom + 4
+  return nearBox(menu.getBoundingClientRect(), cx, cy)
 }
 
 function closeMenu() {
@@ -1250,10 +1231,9 @@ canvas.addEventListener('contextmenu', e => {
   menuSeen = performance.now()
   menu.hidden = false
   // Beside the mouse, kept inside the window (the Desktop's is short).
-  const left = Math.min(e.clientX + 2, innerWidth - menu.offsetWidth - 4)
-  const top = e.clientY + menu.offsetHeight + 4 > innerHeight ? e.clientY - menu.offsetHeight - 2 : e.clientY + 2
-  menu.style.left = `${Math.max(4, left)}px`
-  menu.style.top = `${Math.max(4, top)}px`
+  const { left, top } = menuAt(e.clientX, e.clientY, menu.offsetWidth, menu.offsetHeight, innerWidth, innerHeight)
+  menu.style.left = `${left}px`
+  menu.style.top = `${top}px`
 })
 
 dismissItem.addEventListener('click', () => {
@@ -1265,16 +1245,8 @@ addEventListener('keydown', e => e.key === 'Escape' && closeMenu())
 addEventListener('blur', closeMenu)
 
 // The place's name in the top corner: a tap goes to the next one.
-function chipBox() {
-  const word = L.scene.toUpperCase()
-  const w = word.length * 6 + 7
-  return { x: L.w - w - 4, y: 4, w, h: 11, word }
-}
-
-function atChip(x, y) {
-  const c = chipBox()
-  return x >= c.x - 4 && x <= c.x + c.w + 4 && y >= 0 && y <= c.y + c.h + 4
-}
+const chipBox = () => chipBoxOf(L)
+const atChip = (x, y) => atChipOf(L, x, y)
 
 function drawChip() {
   const c = chipBox()
@@ -1283,9 +1255,8 @@ function drawChip() {
 }
 
 function drawTaps(now) {
-  while (taps.length && now - taps[0].at > 1200) taps.shift()
-  for (const t of taps) {
-    const p = (now - t.at) / 1200
+  for (const t of liveTaps(taps, now)) {
+    const p = (now - t.at) / TAP_MS
     const r = 8 + p * 24
     for (let i = 0; i < 16; i++) {
       const ang = (i / 16) * Math.PI * 2
@@ -1303,8 +1274,7 @@ function resize() {
   // Never less than the world's height: a window or strip between sizes
   // shows more, not less.
   // The Desktop's as big as chosen in Settings.
-  scale = DESKTOP ? (state.desktopSize ?? DESKTOP_SIZES.default) : Math.max(1, Math.floor(innerHeight / FARM_H))
-  res = DESKTOP ? Math.max(1, Math.round(scale * devicePixelRatio)) : 1
+  ;({ scale, res } = pageScale({ desktop: DESKTOP, desktopSize: state.desktopSize, innerHeight, pixelRatio: devicePixelRatio }))
   const w = Math.ceil(innerWidth / scale)
   const h = Math.ceil(innerHeight / scale)
   bg.width = w
@@ -1322,8 +1292,7 @@ function resize() {
 
 // The place to show: ?scene=, or the one chosen in Settings.
 function sceneNow() {
-  if (DESKTOP) return 'desktop'
-  return SCENE ?? state.farmScene ?? 'farm'
+  return sceneFor({ desktop: DESKTOP, param: SCENE, chosen: state.farmScene })
 }
 
 const PAINT = { farm: paintFarm, office: paintOffice, mall: paintMall }
@@ -1391,14 +1360,13 @@ function draw(t) {
   drawTaps(performance.now())
 }
 
-// Whether he shows in the front window rather than here: he is asking you
-// something, while the rest are behind your windows.
-const inFront = a => a.leftAt === null && a.agent.kind === 'ask'
+// Whether he shows in the front window rather than here (inFront): he is
+// asking you something, while the rest are behind your windows.
 
 // The back page tells the front one who is asking and where, as it changes.
 let toldFront = ''
 function tellFront() {
-  const list = [...farm.actors.values()].filter(inFront).map(a => ({ sid: a.sid, x: Math.round(a.x), y: Math.round(a.y), born: a.born }))
+  const list = frontListOf(farm.actors.values())
   const said = JSON.stringify(list)
   if (said === toldFront) return
   toldFront = said
@@ -1409,19 +1377,7 @@ function tellFront() {
 // (or where you are dragging one, or just put him).
 function showFront(list) {
   const agents = new Map(state.agents.map(a => [a.sid, a]))
-  const was = farm.actors
-  farm.actors = new Map(
-    list
-      .filter(p => agents.get(p.sid)?.kind === 'ask')
-      .map(p => {
-        const agent = agents.get(p.sid)
-        if (press?.sid === p.sid && was.has(p.sid)) return [p.sid, Object.assign(was.get(p.sid), { agent })]
-        const put = putDown.get(p.sid)
-        if (put && (performance.now() - put.at > 2000 || (put.x === p.x && put.y === p.y))) putDown.delete(p.sid)
-        const at = putDown.get(p.sid) ?? p
-        return [p.sid, { sid: p.sid, agent, x: at.x, y: at.y, born: p.born, leftAt: null, plan: 'busy' }]
-      }),
-  )
+  farm.actors = frontActors(list, agents, { was: farm.actors, held: press?.sid ?? null, putDown, now: performance.now() })
 }
 let frontList = []
 if (FRONT) {
@@ -1442,7 +1398,7 @@ function growAll() {
   for (const a of farm.actors.values()) {
     const want = state.desktopGrow ? desktopGrowth(a.agent.pct) : 1
     const k = grownBy.get(a.sid) ?? want
-    grownBy.set(a.sid, Math.abs(want - k) < 0.005 ? want : k + (want - k) * 0.08)
+    grownBy.set(a.sid, easeGrowth(k, want))
   }
 }
 

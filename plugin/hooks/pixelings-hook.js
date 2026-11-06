@@ -168,45 +168,99 @@ function readTail(file) {
   }
 }
 
-// Applies one hook event (the parsed stdin) to the session's file.
+// How long a hook waits for another one of its session to finish with the
+// file, and how old a lock must be to be from a hook that died holding it.
+const LOCK_WAIT_MS = 2000
+const LOCK_STALE_MS = 5000
+
+const pause = ms => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+
+// Runs `fn` while holding the session's lock (a folder beside its file:
+// making one is atomic everywhere), so two hooks never read and write the
+// file at once. A lock left by a hook that died is taken over; one held
+// too long is waited out, and `fn` runs anyway rather than lose the event.
+export function withLock(file, fn) {
+  const lock = `${file}.lock`
+  const giveUp = Date.now() + LOCK_WAIT_MS
+  let held = false
+  while (!held) {
+    try {
+      fs.mkdirSync(lock)
+      held = true
+    } catch (e) {
+      if (e.code === 'ENOENT') {
+        fs.mkdirSync(path.dirname(lock), { recursive: true })
+        continue
+      }
+      if (e.code !== 'EEXIST') break
+      try {
+        if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) {
+          fs.rmSync(lock, { recursive: true, force: true })
+          continue
+        }
+      } catch {
+        continue
+      }
+      if (Date.now() > giveUp) break
+      pause(5)
+    }
+  }
+  try {
+    return fn()
+  } finally {
+    if (held) fs.rmSync(lock, { recursive: true, force: true })
+  }
+}
+
+// Applies one hook event (the parsed stdin) to the session's file. `now`
+// is when the event's hook started: the hooks run in the background, each
+// in its own process, so one that started later (a permission request
+// right after its tool's PreToolUse) can finish first. Under the session's
+// lock, an event older than what the file already says is dropped, not
+// written over it, so the file always ends on the latest event.
 export function handle(event, now = Date.now(), dir = SESSIONS_DIR) {
   const sid = event?.session_id
   if (typeof sid !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(sid)) return
   const file = path.join(dir, `${sid}.hooks.json`)
 
-  let prev = null
-  try {
-    prev = JSON.parse(fs.readFileSync(file, 'utf8'))
-  } catch {
-    // First event of the session, or a broken file: start over.
-  }
-
-  // Only events that can change the figure read the transcript.
+  // Only events that can change the figure read the transcript, before
+  // the lock: it is the slow part.
   const reads = ['UserPromptSubmit', 'PostToolUse', 'Stop', 'SessionStart', 'PostCompact', 'PreCompact']
   const pct =
     reads.includes(event.hook_event_name) && typeof event.transcript_path === 'string'
       ? contextPct(readTail(event.transcript_path))
       : undefined
 
-  const line = nextLine(prev, event, now, pct)
-  if (line === null) return
-  if (line === 'end') {
-    fs.rmSync(file, { force: true })
-    return
-  }
   fs.mkdirSync(dir, { recursive: true })
-  const tmp = `${file}.${process.pid}`
-  fs.writeFileSync(tmp, `${JSON.stringify(line)}\n`)
-  fs.renameSync(tmp, file)
+  withLock(file, () => {
+    let prev = null
+    try {
+      prev = JSON.parse(fs.readFileSync(file, 'utf8'))
+    } catch {
+      // First event of the session, or a broken file: start over.
+    }
+    const line = nextLine(prev, event, now, pct)
+    if (line === null) return
+    if (line === 'end') {
+      fs.rmSync(file, { force: true })
+      return
+    }
+    if (typeof prev?.at === 'number' && prev.at > now) return
+    const tmp = `${file}.${process.pid}`
+    fs.writeFileSync(tmp, `${JSON.stringify(line)}\n`)
+    fs.renameSync(tmp, file)
+  })
 }
 
 if (process.argv[1] && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  // When this hook started, before node read its stdin.
+  const startedAt = Math.round(performance.timeOrigin)
   let input = ''
   process.stdin.setEncoding('utf8')
   process.stdin.on('data', chunk => (input += chunk))
   process.stdin.on('end', () => {
     try {
-      handle(JSON.parse(input))
+      handle(JSON.parse(input), startedAt)
     } catch {
       // Never in the way of the session.
     }

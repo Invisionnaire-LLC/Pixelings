@@ -14,18 +14,32 @@ import path from 'node:path'
 
 import { fileURLToPath } from 'node:url'
 
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, screen, shell, Tray } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, Notification, screen, shell, Tray } from 'electron'
 
 import { demoAgents, seeded } from './demo.js'
+import { startBoard } from './board.js'
 import { startDeck } from './device.js'
 import { pickFarmDisplay } from './farm.js'
 import { desktopBounds, farmBounds, pickDesktopDisplay } from './mode.js'
 import { Hub } from './hub.js'
 import { trayColorPng, trayPng } from './icons.js'
+import { askText, newAsks } from './notify.js'
+import { HIDDEN_ARG, setAutostart } from './autostart.js'
 import { dirs } from './paths.js'
 import { PORT, startServer } from './server.js'
+import { checkForUpdate } from './updates.js'
+import { appPathFor, canInstall, installUpdate } from './updater.js'
+import { keyLines, Usage } from './usage.js'
 
 const READ_MS = 500
+// How often the installed app looks for a newer release, after a first
+// look a little after it starts.
+const UPDATE_FIRST_MS = 30_000
+const UPDATE_EVERY_MS = 6 * 60 * 60 * 1000
+// Claude Code's usage, read a little after starting (the first read takes
+// a moment), then every minute.
+const USAGE_FIRST_MS = 5000
+const USAGE_EVERY_MS = 60_000
 const LOG_FILE = path.join(dirs().logs, 'pixelings.log')
 
 function log(...a) {
@@ -49,6 +63,7 @@ if (!SNAPSHOT && !app.requestSingleInstanceLock()) app.quit()
 
 let hub
 let deck
+let board = null
 let tray
 let win = null
 let farmWin = null
@@ -356,16 +371,136 @@ function placeDeck() {
   leaving.stop().then(() => log('Stream Deck handed back'))
 }
 
+// The ESP32 desk board, while it's on (board.js).
+function placeBoard() {
+  if (hub.outputs().esp32) {
+    board ??= startBoard(hub, log)
+    return
+  }
+  if (!board) return
+  const leaving = board
+  board = null
+  leaving.stop().then(() => log('desk board let go'))
+}
+
 // Starting at login, from the menu or the window (the hub says 'login').
-// Only the installed app registers itself, never `npm run app`.
+// Only the installed app registers itself, never `npm run app`. Linux has
+// no login items: a desktop entry in ~/.config/autostart instead.
 function registerLogin(on) {
-  if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: on, openAsHidden: true })
+  if (!app.isPackaged) return
+  if (process.platform === 'linux') {
+    try {
+      setAutostart(on, process.execPath)
+    } catch (e) {
+      log(`start at login: ${e.message}`)
+    }
+  } else app.setLoginItemSettings({ openAtLogin: on, openAsHidden: true })
+}
+
+// Started at login (by the login item, or Linux's autostart entry).
+const openedAtLogin = () => app.getLoginItemSettings().wasOpenedAtLogin || process.argv.includes(HIDDEN_ARG)
+
+// ---- Notifications, when an agent starts asking you something ----
+
+// sid → what he asked at the last look; null until the first look, so the
+// ones already asking when Pixelings starts are not announced again.
+let asked = null
+// Kept while shown, or the system may drop their clicks.
+const shown = new Map()
+
+function notifyAsks() {
+  const { fresh, asking } = newAsks(asked ?? new Map(), hub.agents)
+  const first = asked === null
+  asked = asking
+  for (const sid of shown.keys()) if (!asking.has(sid)) {
+    shown.get(sid).close()
+    shown.delete(sid)
+  }
+  if (first || !hub.notifyAsks() || !Notification.isSupported()) return
+  for (const a of fresh) {
+    const n = new Notification({ ...askText(a), silent: false })
+    n.on('click', () => hub.open(a.sid))
+    n.on('close', () => shown.get(a.sid) === n && shown.delete(a.sid))
+    shown.get(a.sid)?.close()
+    shown.set(a.sid, n)
+    n.show()
+  }
+}
+
+// ---- A newer Pixelings, offered in the menu and in Settings ----
+
+async function lookForUpdate() {
+  const update = await checkForUpdate(app.getVersion())
+  if ((update?.version ?? null) === (hub.appInfo.update?.version ?? null)) return
+  hub.appInfo = { ...hub.appInfo, update, oneClick: app.isPackaged && canInstall(update), updateError: null }
+  if (update) log(`Pixelings ${update.version} is out`)
+  hub.changed()
+  updateTray()
+}
+
+// One click installs it (updater.js): the window and the menu show how far
+// it got, and the app starts again as the new one.
+let installing = false
+async function installNow() {
+  const update = hub.appInfo.update
+  if (installing || !app.isPackaged || !canInstall(update)) return false
+  installing = true
+  const show = info => {
+    hub.appInfo = { ...hub.appInfo, ...info }
+    hub.changed()
+    updateTray()
+  }
+  show({ updateProgress: 0, updateError: null })
+  try {
+    log(`installing Pixelings ${update.version}`)
+    const done = await installUpdate({
+      update,
+      appPath: appPathFor(process.platform, process.execPath),
+      log,
+      onProgress: f => show({ updateProgress: f }),
+    })
+    log(`Pixelings ${update.version} installed`)
+    if (done.relaunch) {
+      app.relaunch()
+      app.exit(0)
+    } else if (done.quit) app.quit()
+  } catch (e) {
+    log(`update failed: ${e.message}`)
+    show({ updateProgress: null, updateError: e.message })
+  } finally {
+    installing = false
+  }
+  return true
+}
+
+// ---- Claude Code's usage, for the usage key and the window ----
+
+const usage = new Usage()
+function readUsage() {
+  try {
+    const now = Date.now()
+    const u = usage.read(now)
+    const hot = [u.limits?.fiveHour?.pct, u.limits?.sevenDay?.pct].some(p => p >= 90)
+    hub.setUsage({ ...u, key: { lines: keyLines(u, now), hot } })
+  } catch (e) {
+    log(`usage unreadable: ${e.message}`)
+  }
 }
 
 function trayMenu() {
   const agents = [...hub.agents].sort((a, b) => a.seat - b.seat)
   const asking = agents.filter(a => a.kind === 'ask').length
+  const { update, updateProgress } = hub.appInfo
+  const oneClick = app.isPackaged && canInstall(update)
+  const updateItem = !update
+    ? []
+    : typeof updateProgress === 'number'
+      ? [{ label: `Installing Pixelings ${update.version}… ${Math.round(updateProgress * 100)}%`, enabled: false }]
+      : oneClick
+        ? [{ label: `Install Pixelings ${update.version} and Restart`, click: installNow }]
+        : [{ label: `Get Pixelings ${update.version}…`, click: () => hub.getUpdate() }]
   const items = [
+    ...(updateItem.length ? [...updateItem, { type: 'separator' }] : []),
     { label: 'Open Pixelings', accelerator: 'CommandOrControl+O', click: showWindow },
     { label: 'Settings…', accelerator: 'CommandOrControl+,', click: showSettings },
     { type: 'separator' },
@@ -411,10 +546,16 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', e => {
   leaving = true
-  if (quitting || !deck) return
+  try {
+    hub?.history.close()
+  } catch {
+    // Its open stretches end at the last beat instead.
+  }
+  if (quitting || (!deck && !board)) return
   e.preventDefault()
   quitting = true
-  deck.stop().finally(() => app.quit())
+  // The deck and the board let go of their ports before the app goes.
+  Promise.allSettled([deck?.stop(), board?.stop()]).finally(() => app.quit())
 })
 
 async function snapshot() {
@@ -480,8 +621,10 @@ app.whenReady().then(() => {
   })
   // The deck, the farm and the Desktop follow their switches.
   placeDeck()
+  placeBoard()
   hub.on('outputs', () => {
     placeDeck()
+    placeBoard()
     placeFarm()
     placeDesktop()
   })
@@ -515,8 +658,33 @@ app.whenReady().then(() => {
   hub.on('change', () => {
     clearTimeout(pending)
     pending = setTimeout(updateTray, 200)
+    notifyAsks()
   })
+  notifyAsks()
+
+  hub.installer = installNow
+  setTimeout(() => {
+    readUsage()
+    setInterval(readUsage, USAGE_EVERY_MS)
+  }, USAGE_FIRST_MS)
+
+  // Old history goes after a month: now, and once a day.
+  const prune = () => {
+    try {
+      hub.history.prune()
+    } catch {
+      // Tried again tomorrow.
+    }
+  }
+  prune()
+  setInterval(prune, 24 * 60 * 60 * 1000)
+
+  // Only the installed app looks for a newer one.
+  if (app.isPackaged) {
+    setTimeout(lookForUpdate, UPDATE_FIRST_MS)
+    setInterval(lookForUpdate, UPDATE_EVERY_MS)
+  }
 
   // Opened by hand: show the window. Started at login: stay in the menu bar.
-  if (!app.getLoginItemSettings().wasOpenedAtLogin) showWindow()
+  if (!openedAtLogin()) showWindow()
 })

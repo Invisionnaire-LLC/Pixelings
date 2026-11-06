@@ -2,7 +2,7 @@
 // (/lib/render.js), and whoever you click: his details, Open, and his
 // wardrobe. Everything it changes goes to the deck script (server.js),
 // which sends the new state back to every open page.
-import { layout } from '/lib/layout.js'
+import { isAgentSlot, layout } from '/lib/layout.js'
 import {
   DEFAULT_FLASHES,
   enabledFlashes,
@@ -159,14 +159,14 @@ for (let i = 0; i < KEYS; i++) {
   })
   el.addEventListener('dragstart', e => {
     const slot = slots[i]
-    if (!slot || 'more' in slot) return e.preventDefault()
+    if (!isAgentSlot(slot)) return e.preventDefault()
     e.dataTransfer.setData('text/plain', slot.sid)
     e.dataTransfer.effectAllowed = 'move'
     el.classList.add('dragging')
   })
   el.addEventListener('dragend', () => el.classList.remove('dragging'))
   el.addEventListener('dragover', e => {
-    if (slots[i] && 'more' in slots[i]) return
+    if (slots[i] && !isAgentSlot(slots[i])) return
     e.preventDefault()
     el.classList.add('over')
   })
@@ -190,6 +190,11 @@ function activate(i) {
     renderDeck()
     return
   }
+  if (slot.plus) {
+    post('/api/open-new', {})
+    return
+  }
+  if (!isAgentSlot(slot)) return
   selected = slot.sid
   panelKey = ''
   renderDeck()
@@ -197,14 +202,14 @@ function activate(i) {
 }
 
 function renderDeck() {
-  const laid = layout(state.agents, KEYS, page)
+  const laid = layout(state.agents, KEYS, page, state.deckExtras ?? [])
   page = laid.page
   slots = laid.slots
   paged = slots[KEYS - 1] != null && 'more' in slots[KEYS - 1]
 
   cells.forEach(({ el }, i) => {
     const slot = slots[i]
-    const isAgent = slot && !('more' in slot)
+    const isAgent = isAgentSlot(slot)
     el.classList.toggle('empty', !slot)
     el.classList.toggle('selected', isAgent && slot.sid === selected)
     el.draggable = Boolean(isAgent)
@@ -212,7 +217,15 @@ function renderDeck() {
     el.setAttribute('role', slot ? 'button' : 'presentation')
     el.setAttribute(
       'aria-label',
-      !slot ? '' : isAgent ? `${slot.title}: ${KIND_NAMES[slot.kind] ?? 'Asking'}` : `${slot.more} more agents`,
+      !slot
+        ? ''
+        : isAgent
+          ? `${slot.title}: ${KIND_NAMES[slot.kind] ?? 'Asking'}`
+          : slot.plus
+            ? 'New agent'
+            : 'usage' in slot
+              ? `Claude Code usage: ${(slot.usage?.lines ?? []).join(', ')}`
+              : `${slot.more} more agents`,
     )
   })
 
@@ -347,95 +360,98 @@ function renderPanel() {
         )
       : el('span', { textContent: 'Not known yet' })
 
+  // Sections a kind of agent has none of are left out (null).
   panel.replaceChildren(
-    el(
-      'div',
-      { className: 'who' },
-      portrait,
-      el('div', {}, el('h2', { textContent: a.title }), el('span', { className: `chip ${a.kind}`, textContent: kind })),
-    ),
-    el(
-      'dl',
-      { className: 'facts' },
-      el('dt', { textContent: 'Folder' }),
-      el('dd', { textContent: (a.cwd ?? a.folder) || '—', title: a.cwd ?? '' }),
-      el('dt', { textContent: 'For' }),
-      el('dd', { textContent: since(a.since) }),
-      el('dt', { textContent: 'Context' }),
-      el('dd', {}, ctx),
-      el('dt', { textContent: 'In' }),
-      el('dd', { textContent: APP_NAMES[a.app] ?? 'A terminal' }),
-      el('dt', { textContent: 'Key' }),
-      el('dd', { textContent: `${a.seat + 1}${a.seat >= KEYS ? ` (page ${Math.floor(a.seat / (KEYS - 1)) + 1})` : ''}` }),
-    ),
-    el(
-      'div',
-      { className: 'actions' },
-      el('button', { className: 'btn primary', type: 'button', textContent: 'Open session', onclick: () => post('/api/open', { sid: a.sid }) }),
-      el('button', { className: 'btn', type: 'button', textContent: 'Re-roll look', onclick: () => restyle('reroll') }),
-    ),
-    section(
-      'Background',
-      el('div', { className: 'picks' }, ...SCENES.map(x => pick(look, { scene: x }, SCENE_NAMES[x] ?? x, x === look.scene, true))),
+    ...[
       el(
         'div',
-        { className: 'swatches' },
-        el('button', {
-          className: 'btn',
-          type: 'button',
-          textContent: `New ${(SCENE_NAMES[look.scene] ?? 'background').toLowerCase()}`,
-          onclick: () => restyle({ sceneSeed: Math.floor(Math.random() * 2147483647) }),
-        }),
+        { className: 'who' },
+        portrait,
+        el('div', {}, el('h2', { textContent: a.title }), el('span', { className: `chip ${a.kind}`, textContent: kind })),
       ),
-    ),
-    // A Codex agent is a Codex dot: its own look, no wardrobe.
-    a.tool === 'codex'
-      ? section('Dot', el('div', { className: 'picks' }, ...DOT_NAMES.map(d => pick(look, { dot: d }, DOTS[d].name, d === look.dot, true))))
-      : null,
-    ownLook
-      ? null
-      : section(
-      'Hat',
-      el('div', { className: 'picks' }, ...Object.keys(HATS).map(h => pick(look, { hat: h, hatColors: h === look.hat ? look.hatColors : 0 }, HAT_NAMES[h] ?? h, h === look.hat))),
-      hat.colors.length > 1
-        ? el(
-            'div',
-            { className: 'swatches' },
-            ...hat.colors.map((set, i) => {
-              const [first, second] = Object.values(set)
-              return swatch(first, `Colours ${i + 1}`, i === look.hatColors, { hatColors: i }, second)
-            }),
-          )
+      el(
+        'dl',
+        { className: 'facts' },
+        el('dt', { textContent: 'Folder' }),
+        el('dd', { textContent: (a.cwd ?? a.folder) || '—', title: a.cwd ?? '' }),
+        el('dt', { textContent: 'For' }),
+        el('dd', { textContent: since(a.since) }),
+        el('dt', { textContent: 'Context' }),
+        el('dd', {}, ctx),
+        el('dt', { textContent: 'In' }),
+        el('dd', { textContent: APP_NAMES[a.app] ?? 'A terminal' }),
+        el('dt', { textContent: 'Key' }),
+        el('dd', { textContent: `${a.seat + 1}${a.seat >= KEYS ? ` (page ${Math.floor(a.seat / (KEYS - 1)) + 1})` : ''}` }),
+      ),
+      el(
+        'div',
+        { className: 'actions' },
+        el('button', { className: 'btn primary', type: 'button', textContent: 'Open session', onclick: () => post('/api/open', { sid: a.sid }) }),
+        el('button', { className: 'btn', type: 'button', textContent: 'Re-roll look', onclick: () => restyle('reroll') }),
+      ),
+      section(
+        'Background',
+        el('div', { className: 'picks' }, ...SCENES.map(x => pick(look, { scene: x }, SCENE_NAMES[x] ?? x, x === look.scene, true))),
+        el(
+          'div',
+          { className: 'swatches' },
+          el('button', {
+            className: 'btn',
+            type: 'button',
+            textContent: `New ${(SCENE_NAMES[look.scene] ?? 'background').toLowerCase()}`,
+            onclick: () => restyle({ sceneSeed: Math.floor(Math.random() * 2147483647) }),
+          }),
+        ),
+      ),
+      // A Codex agent is a Codex dot: its own look, no wardrobe.
+      a.tool === 'codex'
+        ? section('Dot', el('div', { className: 'picks' }, ...DOT_NAMES.map(d => pick(look, { dot: d }, DOTS[d].name, d === look.dot, true))))
         : null,
-    ),
-    ownLook
-      ? null
-      : section(
-      'Wearing',
-      el(
-        'div',
-        { className: 'picks' },
-        ...Object.keys(ACCESSORIES).map(x => pick(look, { accessory: x, accColor: x === look.accessory ? look.accColor : 0 }, ACC_NAMES[x] ?? x, x === look.accessory)),
+      ownLook
+        ? null
+        : section(
+        'Hat',
+        el('div', { className: 'picks' }, ...Object.keys(HATS).map(h => pick(look, { hat: h, hatColors: h === look.hat ? look.hatColors : 0 }, HAT_NAMES[h] ?? h, h === look.hat))),
+        hat.colors.length > 1
+          ? el(
+              'div',
+              { className: 'swatches' },
+              ...hat.colors.map((set, i) => {
+                const [first, second] = Object.values(set)
+                return swatch(first, `Colours ${i + 1}`, i === look.hatColors, { hatColors: i }, second)
+              }),
+            )
+          : null,
       ),
-      accColors.length > 1
-        ? el('div', { className: 'swatches' }, ...accColors.map((c, i) => swatch(c, `Colour ${i + 1}`, i === look.accColor, { accColor: i })))
-        : null,
-    ),
-    ownLook
-      ? null
-      : section('Colour', el('div', { className: 'swatches' }, ...BODIES.map((c, i) => swatch(c, BODY_NAMES[i] ?? `Colour ${i + 1}`, i === look.body, { body: i })))),
-    section(
-      'Habits',
-      el(
-        'div',
-        { className: 'habits' },
-        ...select('Idle', HABITS.idle, look.idle, HABIT_NAMES, 'idle'),
-        ...select('Working', HABITS.work, look.work, HABIT_NAMES, 'work'),
-        ...select('Your move', HABITS.done, look.done, HABIT_NAMES, 'done'),
-        ...select('Typing', TAP_MS, look.tapMs, TAP_NAMES, 'tapMs'),
-        ...select('Blinking', BLINK_MS, look.blinkMs, BLINK_NAMES, 'blinkMs'),
+      ownLook
+        ? null
+        : section(
+        'Wearing',
+        el(
+          'div',
+          { className: 'picks' },
+          ...Object.keys(ACCESSORIES).map(x => pick(look, { accessory: x, accColor: x === look.accessory ? look.accColor : 0 }, ACC_NAMES[x] ?? x, x === look.accessory)),
+        ),
+        accColors.length > 1
+          ? el('div', { className: 'swatches' }, ...accColors.map((c, i) => swatch(c, `Colour ${i + 1}`, i === look.accColor, { accColor: i })))
+          : null,
       ),
-    ),
+      ownLook
+        ? null
+        : section('Colour', el('div', { className: 'swatches' }, ...BODIES.map((c, i) => swatch(c, BODY_NAMES[i] ?? `Colour ${i + 1}`, i === look.body, { body: i })))),
+      section(
+        'Habits',
+        el(
+          'div',
+          { className: 'habits' },
+          ...select('Idle', HABITS.idle, look.idle, HABIT_NAMES, 'idle'),
+          ...select('Working', HABITS.work, look.work, HABIT_NAMES, 'work'),
+          ...select('Your move', HABITS.done, look.done, HABIT_NAMES, 'done'),
+          ...select('Typing', TAP_MS, look.tapMs, TAP_NAMES, 'tapMs'),
+          ...select('Blinking', BLINK_MS, look.blinkMs, BLINK_NAMES, 'blinkMs'),
+        ),
+      ),
+    ].filter(Boolean),
   )
 }
 
@@ -693,6 +709,14 @@ function renderDesktop() {
 // ---- General: starting at login, and the version ----
 
 $('open-at-login').addEventListener('change', e => post('/api/open-at-login', { on: e.target.checked }))
+$('plus-key').addEventListener('change', e => post('/api/plus-key', { on: e.target.checked }))
+$('usage-key').addEventListener('change', e => post('/api/usage-key', { on: e.target.checked }))
+$('notify-asks').addEventListener('change', e => post('/api/notify-asks', { on: e.target.checked }))
+$('app-update-install').addEventListener('click', () => post('/api/install-update', {}))
+$('app-update-link').addEventListener('click', e => {
+  e.preventDefault()
+  post('/api/get-update', {})
+})
 
 function renderGeneral() {
   const available = Boolean(state.app?.loginAvailable)
@@ -702,6 +726,23 @@ function renderGeneral() {
     ? 'It starts quietly in the menu bar; open it from there.'
     : 'Only the installed app can start at login (not while run from the code).'
   $('app-version').textContent = state.app?.version ? `Pixelings ${state.app.version}` : 'Pixelings'
+  $('notify-asks').checked = state.notifyAsks !== false
+  $('plus-key').checked = state.plusKey !== false
+  $('usage-key').checked = state.usageKey !== false
+  const update = state.app?.update
+  $('app-update').hidden = !update
+  if (update) {
+    const progress = state.app?.updateProgress
+    const busy = typeof progress === 'number'
+    $('app-update-text').textContent = busy
+      ? progress < 0.9
+        ? `Downloading Pixelings ${update.version}… ${Math.round((progress / 0.9) * 100)}%`
+        : `Installing Pixelings ${update.version}…`
+      : `Pixelings ${update.version} is out.`
+    $('app-update-install').hidden = !state.app?.oneClick
+    $('app-update-install').disabled = busy
+    $('app-update-error').textContent = state.app?.updateError ?? ''
+  }
 }
 
 // ---- The settings window: its tabs, and how it opens and closes ----
@@ -762,6 +803,160 @@ $('newForm').addEventListener('submit', async e => {
   } else $('newError').textContent = 'That is not a folder on this Mac.'
 })
 
+// ---- History: what each agent did, day by day, and Claude Code's usage ----
+
+const HISTORY_COLORS = { working: 'var(--accent)', yourMove: '#e6c15a', asking: 'var(--ask)', compacting: '#5a8de6' }
+const TOOL_NAMES = { claude: 'Claude Code', codex: 'Codex', grokbot: 'Grok Bot' }
+const STATES_SHOWN = ['working', 'yourMove', 'asking', 'compacting']
+const STATE_NAMES = { working: 'Working', yourMove: 'Your move', asking: 'Asking', compacting: 'Compacting' }
+
+// 75 minutes as "1h 15m", 40 seconds as "<1m".
+function span(ms) {
+  const m = Math.round(ms / 60000)
+  if (m < 1) return ms > 0 ? '<1m' : '0m'
+  return m < 60 ? `${m}m` : `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m`
+}
+
+const money = n => (typeof n === 'number' ? `$${n.toFixed(n < 100 ? 2 : 0)}` : '—')
+function tokensText(t) {
+  const n = t?.total ?? 0
+  if (n >= 1e6) return `${(n / 1e6).toFixed(1)}M tokens`
+  return n >= 1e3 ? `${Math.round(n / 1e3)}k tokens` : `${n} tokens`
+}
+const clock = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+const dayKey = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+
+function card(label, value, sub) {
+  const el = document.createElement('div')
+  el.className = 'usage-card'
+  for (const [cls, text] of [
+    ['label', label],
+    ['value', value],
+    ['sub', sub],
+  ]) {
+    const p = document.createElement('div')
+    p.className = cls
+    p.textContent = text
+    el.append(p)
+  }
+  return el
+}
+
+function renderUsage() {
+  const u = state.usage
+  const cards = []
+  if (!u) cards.push(card('Usage', '…', 'Reading Claude Code’s transcripts'))
+  else {
+    const five = u.fiveHour
+    cards.push(
+      five
+        ? card('This 5-hour block', money(five.cost), `${tokensText(five.tokens)} · resets ${clock(five.resetsAt)}`)
+        : card('This 5-hour block', '$0.00', 'No messages in the last 5 hours'),
+    )
+    cards.push(card('Last 7 days', money(u.sevenDay?.cost), tokensText(u.sevenDay?.tokens)))
+    for (const [label, limit] of [
+      ['5-hour limit used', u.limits?.fiveHour],
+      ['Weekly limit used', u.limits?.sevenDay],
+    ]) {
+      if (limit) cards.push(card(label, `${Math.round(limit.pct)}%`, limit.resetsAt ? `resets ${clock(limit.resetsAt)}` : ''))
+    }
+  }
+  $('usage-cards').replaceChildren(...cards)
+  $('usage-note').textContent = u?.unpriced?.length
+    ? `Cost is what the same tokens would cost on the API; no price is known for ${u.unpriced.join(', ')}.`
+    : 'Cost is what the same tokens would cost on the API, not what a subscription charges.'
+}
+
+let historyDay = null
+async function loadHistory() {
+  const days = await fetch('/api/history/days')
+    .then(r => r.json())
+    .catch(() => ({ days: [] }))
+  const today = dayKey(new Date())
+  historyDay ??= today
+  const select = $('history-day')
+  select.replaceChildren(
+    ...[...new Set([today, ...(days.days ?? [])])].map(d => {
+      const o = document.createElement('option')
+      o.value = d
+      o.textContent =
+        d === today ? 'Today' : new Date(`${d}T12:00`).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' })
+      return o
+    }),
+  )
+  select.value = historyDay
+  const day = await fetch(`/api/history?date=${encodeURIComponent(historyDay)}`)
+    .then(r => r.json())
+    .catch(() => null)
+  renderHistory(day)
+}
+
+function renderHistory(day) {
+  const listEl = $('history-list')
+  const agents = (day?.agents ?? []).filter(a => STATES_SHOWN.some(s => a.totals[s] > 0))
+  if (!agents.length) {
+    const p = document.createElement('p')
+    p.className = 'idle-hint'
+    p.textContent = 'Nothing recorded for this day. Pixelings keeps a month of history, from when it started recording.'
+    listEl.replaceChildren(p)
+    return
+  }
+  const midnight = new Date(`${day.date}T00:00`)
+  const next = new Date(midnight)
+  next.setDate(next.getDate() + 1)
+  const start = midnight.getTime()
+  const length = next.getTime() - start
+  listEl.replaceChildren(
+    ...agents.map(a => {
+      const row = document.createElement('div')
+      row.className = 'history-agent'
+      const who = document.createElement('div')
+      who.className = 'who'
+      who.textContent = a.title || a.folder || 'Agent'
+      who.title = who.textContent
+      const tool = document.createElement('small')
+      tool.textContent = TOOL_NAMES[a.tool] ?? a.tool ?? ''
+      who.append(tool)
+      const totals = STATES_SHOWN.filter(s => a.totals[s] > 0).map(s => `${STATE_NAMES[s]} ${span(a.totals[s])}`)
+      const bar = document.createElement('div')
+      bar.className = 'timeline'
+      bar.setAttribute('role', 'img')
+      bar.setAttribute('aria-label', totals.join(', '))
+      for (const seg of a.segments) {
+        const color = HISTORY_COLORS[seg.state]
+        if (!color) continue
+        const i = document.createElement('i')
+        i.style.left = `${((seg.from - start) / length) * 100}%`
+        i.style.width = `${((seg.to - seg.from) / length) * 100}%`
+        i.style.background = color
+        i.title = `${STATE_NAMES[seg.state]} ${clock(seg.from)}–${clock(seg.to)}`
+        bar.append(i)
+      }
+      const sums = document.createElement('div')
+      sums.className = 'totals'
+      sums.textContent = totals.join(' · ')
+      row.append(who, bar, sums)
+      return row
+    }),
+  )
+}
+
+$('history-open').addEventListener('click', () => {
+  historyDay = null
+  renderUsage()
+  $('history').showModal()
+  loadHistory()
+})
+$('history-close').addEventListener('click', () => $('history').close())
+$('history-day').addEventListener('change', e => {
+  historyDay = e.target.value
+  loadHistory()
+})
+// Today is still growing: read it again now and then while it shows.
+setInterval(() => {
+  if ($('history').open) loadHistory()
+}, 30_000)
+
 // ---- Live ----
 
 function render() {
@@ -775,6 +970,7 @@ events.onmessage = e => {
   state = JSON.parse(e.data)
   loaded = true
   render()
+  if ($('history').open) renderUsage()
 }
 events.onerror = () => {
   $('status').textContent = 'Reconnecting to the deck script…'

@@ -63,7 +63,7 @@ export const GLYPHS = {
   '!': [0x00, 0x00, 0x5f, 0x00, 0x00], '_': [0x40, 0x40, 0x40, 0x40, 0x40], '%': [0x23, 0x13, 0x08, 0x64, 0x62],
   ':': [0x00, 0x36, 0x36, 0x00, 0x00], '-': [0x08, 0x08, 0x08, 0x08, 0x08], '/': [0x20, 0x10, 0x08, 0x04, 0x02],
   '(': [0x00, 0x1c, 0x22, 0x41, 0x00], ')': [0x00, 0x41, 0x22, 0x1c, 0x00], '&': [0x36, 0x49, 0x55, 0x22, 0x50],
-  '#': [0x14, 0x7f, 0x14, 0x7f, 0x14], "'": [0x00, 0x05, 0x03, 0x00, 0x00], ',': [0x00, 0x50, 0x30, 0x00, 0x00],
+  '$': [0x24, 0x2a, 0x7f, 0x2a, 0x12], '#': [0x14, 0x7f, 0x14, 0x7f, 0x14], "'": [0x00, 0x05, 0x03, 0x00, 0x00], ',': [0x00, 0x50, 0x30, 0x00, 0x00],
 }
 
 // Characters a line of `scale` fits across the key.
@@ -628,6 +628,26 @@ function moreKey(slot) {
   return key
 }
 
+// The "+" key: a new agent, in the Claude app.
+function plusKey() {
+  const key = new Key([22, 22, 28])
+  key.rect(SIZE / 2 - 3, 14, 6, 30, WHITE)
+  key.rect(SIZE / 2 - 15, 26, 30, 6, WHITE)
+  key.text('NEW', SIZE / 2, 54, HAT_BAND)
+  return key
+}
+
+// The usage key: a few short lines (usage.js keyLines), the first one
+// big; red when `hot` (a limit nearly reached).
+function usageKey(usage) {
+  const key = new Key(usage?.hot ? [110, 15, 15] : [22, 22, 28])
+  const lines = usage?.lines?.length ? usage.lines : ['USAGE', '...']
+  const shown = lines.slice(0, 5)
+  const top = Math.round((SIZE - (shown.length * 13 - 6)) / 2)
+  shown.forEach((line, i) => key.text(String(line), SIZE / 2, top + i * 13, i === 0 ? WHITE : [200, 200, 210]))
+  return key
+}
+
 // Just him, centred, in `look`, on his scene or on plain `bg`: the control
 // page's pictures, the app icon and the exported stickers. He is outlined on
 // his scene, and on `bg` when `outline` says so.
@@ -656,7 +676,16 @@ export function renderFigure(agent, now, bg, roam = null) {
 // `now`; `pressed` rings it in white for a moment. `flash`: the flashes
 // that are on (enabledFlashes), questions only unless given.
 export function renderKey(slot, now, { pressed = false, flash = enabledFlashes(DEFAULT_FLASHES) } = {}) {
-  const key = slot == null ? new Key([0, 0, 0]) : 'more' in slot ? moreKey(slot) : agentKey(slot, now, flash)
+  const key =
+    slot == null
+      ? new Key([0, 0, 0])
+      : 'more' in slot
+        ? moreKey(slot)
+        : slot.plus
+          ? plusKey()
+          : 'usage' in slot
+            ? usageKey(slot.usage)
+            : agentKey(slot, now, flash)
   if (pressed) {
     key.rect(0, 0, SIZE, 3, WHITE)
     key.rect(0, SIZE - 3, SIZE, 3, WHITE)

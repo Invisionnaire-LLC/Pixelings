@@ -1,10 +1,11 @@
 // Builds Pixelings for this system into dist/: Pixelings.app on macOS,
-// Pixelings.exe (in a folder) on Windows. Plain Node, so it runs the same on
-// both. It draws the icons first: build/icon.ico always, build/icon.icns on
+// Pixelings.exe (in a folder) on Windows, a Pixelings folder on Linux.
+// Plain Node, so it runs the same on each. It draws the icons first: build/icon.ico always, build/icon.icns on
 // macOS (with macOS's iconutil). With --release it also wraps the app as the
 // download for GitHub Releases, in dist/release: a .dmg on macOS (with
 // macOS's hdiutil), an installer .exe on Windows (with Inno Setup's ISCC and
-// pixelings.iss).
+// pixelings.iss), a .tar.gz on Linux (the app, install-linux.sh and the
+// Stream Deck's udev rule).
 //
 //   node build-app.js            icons, then the app
 //   node build-app.js --icons    icons only
@@ -16,15 +17,37 @@ import { fileURLToPath } from 'node:url'
 
 import { appIconPng, appIconRgba } from './icons.js'
 import { encodePng } from './png.js'
+import { releaseName } from './releases.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const build = path.join(here, 'build')
 const { version } = JSON.parse(fs.readFileSync(path.join(here, 'package.json'), 'utf8'))
 
-// The download's file name, the same for every version, so the README can
-// link to the latest release's.
-export function releaseName(platform, arch) {
-  return platform === 'darwin' ? `Pixelings-mac-${arch}.dmg` : `Pixelings-windows-${arch}-setup.exe`
+// How the Mac app is signed, from the environment. With a Developer ID
+// (APPLE_SIGN_IDENTITY, in the keychain) it is signed for real, with the
+// hardened runtime, and Apple notarizes it too, so it opens without
+// macOS's warning, with an App Store Connect API key (APPLE_API_KEY, the
+// .p8's path, APPLE_API_KEY_ID and APPLE_API_ISSUER) or else an Apple ID's
+// app-specific password (APPLE_ID, APPLE_TEAM_ID, APPLE_APP_PASSWORD).
+// Without them: {}, signed ad hoc later.
+export function macSigning(env = process.env) {
+  if (!env.APPLE_SIGN_IDENTITY) return {}
+  const signing = { osxSign: { identity: env.APPLE_SIGN_IDENTITY } }
+  if (env.APPLE_API_KEY && env.APPLE_API_KEY_ID && env.APPLE_API_ISSUER) {
+    signing.osxNotarize = { appleApiKey: env.APPLE_API_KEY, appleApiKeyId: env.APPLE_API_KEY_ID, appleApiIssuer: env.APPLE_API_ISSUER }
+  } else if (env.APPLE_ID && env.APPLE_TEAM_ID && env.APPLE_APP_PASSWORD) {
+    signing.osxNotarize = { appleId: env.APPLE_ID, appleIdPassword: env.APPLE_APP_PASSWORD, teamId: env.APPLE_TEAM_ID }
+  }
+  return signing
+}
+
+// notarytool's credentials, from the same environment as macSigning: an
+// App Store Connect API key, or an Apple ID; null without either.
+export function notaryArgs(env = process.env) {
+  const n = macSigning(env).osxNotarize
+  if (!n) return null
+  if (n.appleApiKey) return ['--key', n.appleApiKey, '--key-id', n.appleApiKeyId, '--issuer', n.appleApiIssuer]
+  return ['--apple-id', n.appleId, '--team-id', n.teamId, '--password', n.appleIdPassword]
 }
 
 // `src` (RGBA, `n` square) shrunk to `size` square, each pixel the average
@@ -99,6 +122,10 @@ export function icons() {
 async function app() {
   const { packager } = await import('@electron/packager')
   const mac = process.platform === 'darwin'
+  // The packager warns on every build that there is no Icon Composer icon
+  // (.icon); the .icns is the icon on purpose. Its other warnings show.
+  const warn = console.warn
+  console.warn = (...a) => (/with extension "\.icon"/.test(String(a[0])) ? undefined : warn(...a))
   const paths = await packager({
     dir: here,
     name: 'Pixelings',
@@ -107,17 +134,19 @@ async function app() {
     out: path.join(here, 'dist'),
     overwrite: true,
     prune: true,
-    icon: path.join(build, mac ? 'icon.icns' : 'icon.ico'),
+    icon: mac ? path.join(build, 'icon.icns') : process.platform === 'win32' ? path.join(build, 'icon.ico') : undefined,
     appBundleId: 'com.invisionnaire.pixelings',
     appCategoryType: 'public.app-category.developer-tools',
     win32metadata: { CompanyName: 'Invisionnaire', ProductName: 'Pixelings', FileDescription: 'Pixelings' },
+    ...(mac ? macSigning() : {}),
     // The app needs its code, its page and its modules; not its tests,
     // tools, builds or scripts.
     ignore: file => {
       const f = file.replace(/\\/g, '/')
-      return /\.test\.js$|^\/dist|^\/build|\/(preview|build-app|make-media|export-agents)\.js$|\.(sh|ps1|iss)$/.test(f)
+      return /\.test\.js$|^\/dist|^\/build|\/(preview|build-app|make-media|export-agents|smoke)\.js$|\.(sh|ps1|iss|rules)$|^\/eslint\.config\.js$/.test(f)
     },
   })
+  console.warn = warn
   console.log(paths.join('\n'))
   return paths[0]
 }
@@ -128,10 +157,12 @@ function release(dir) {
   fs.mkdirSync(out, { recursive: true })
   const file = path.join(out, releaseName(process.platform, process.arch))
   if (process.platform === 'darwin') {
-    // Signed ad hoc (no Apple account), so macOS sees it as whole: the
-    // packager's edits break Electron's own signature.
+    // Signed by the packager with a Developer ID (macSigning), or else ad
+    // hoc, so macOS sees it as whole: the packager's edits break
+    // Electron's own signature.
     const bundle = path.join(dir, 'Pixelings.app')
-    execFileSync('codesign', ['--force', '--deep', '--sign', '-', bundle])
+    const identity = process.env.APPLE_SIGN_IDENTITY
+    if (!identity) execFileSync('codesign', ['--force', '--deep', '--sign', '-', bundle])
     // The window that opens: the app, and Applications to drag it onto.
     const stage = path.join(here, 'dist', 'dmg')
     fs.rmSync(stage, { recursive: true, force: true })
@@ -140,6 +171,27 @@ function release(dir) {
     fs.symlinkSync('/Applications', path.join(stage, 'Applications'))
     execFileSync('hdiutil', ['create', '-volname', 'Pixelings', '-srcfolder', stage, '-ov', '-format', 'UDZO', file])
     fs.rmSync(stage, { recursive: true, force: true })
+    if (identity) {
+      execFileSync('codesign', ['--force', '--timestamp', '--sign', identity, file])
+      // The disk image is notarized too, or Gatekeeper turns it away
+      // before the app inside is even looked at.
+      const notary = notaryArgs()
+      if (notary) {
+        execFileSync('xcrun', ['notarytool', 'submit', file, ...notary, '--wait'], { stdio: 'inherit' })
+        execFileSync('xcrun', ['stapler', 'staple', file], { stdio: 'inherit' })
+      }
+    }
+  } else if (process.platform === 'linux') {
+    // A folder to unpack and run install-linux.sh from.
+    const name = path.basename(file, '.tar.gz')
+    const stage = path.join(here, 'dist', 'tar', name)
+    fs.rmSync(path.dirname(stage), { recursive: true, force: true })
+    fs.mkdirSync(stage, { recursive: true })
+    fs.cpSync(dir, path.join(stage, path.basename(dir)), { recursive: true, verbatimSymlinks: true })
+    for (const f of ['install-linux.sh', '70-pixelings-streamdeck.rules']) fs.copyFileSync(path.join(here, f), path.join(stage, f))
+    fs.chmodSync(path.join(stage, 'install-linux.sh'), 0o755)
+    execFileSync('tar', ['-czf', file, '-C', path.dirname(stage), name])
+    fs.rmSync(path.dirname(stage), { recursive: true, force: true })
   } else {
     const iscc = process.env.ISCC ?? path.join(process.env['ProgramFiles(x86)'] ?? 'C:\\Program Files (x86)', 'Inno Setup 6', 'ISCC.exe')
     execFileSync(iscc, [

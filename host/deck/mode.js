@@ -1,7 +1,7 @@
 // Where the Pixelings show: the displays, each on or off by itself. The
 // Stream Deck's keys, the Scene (the farm, office or mall on a screen) and
 // the Desktop (just them, walking along the bottom of a screen over your
-// windows); the ESP32 desk board isn't built yet. The menu bar and the
+// windows), and the ESP32 desk board (one agent at a time, over USB). The menu bar and the
 // window aren't displays: they are always there. Also how the farm's and
 // the Desktop's windows sit on their screens. No Node imports: the page
 // runs it.
@@ -9,7 +9,7 @@ import { pickFarmDisplay } from './farm.js'
 
 export const OUTPUTS = ['streamdeck', 'external', 'desktop', 'esp32']
 // The ones that can be turned on so far.
-export const BUILT_OUTPUTS = ['streamdeck', 'external', 'desktop']
+export const BUILT_OUTPUTS = ['streamdeck', 'external', 'desktop', 'esp32']
 export const OUTPUT_NAMES = {
   streamdeck: 'Stream Deck',
   external: 'Scene',
@@ -21,7 +21,7 @@ export const OUTPUT_ABOUT = {
   streamdeck: 'Each agent on a key of your Elgato Stream Deck. Press his key to open his session.',
   external: 'Everyone living together in a farm, an office or a mall, on a screen you pick.',
   desktop: 'The Pixelings on your desktop with nothing behind them, walking along the bottom of a screen over your windows. Click one to open his session; everywhere else clicks go to what is under them.',
-  esp32: 'A little screen on your desk: an ESP32 board the Pixelings show on over Wi-Fi.',
+  esp32: 'A little screen on your desk: the Waveshare ESP32-C6 AMOLED board, plugged in over USB. It shows the agent asking you something, else the one busy last; tap him to open his session, or beside him for the next one. Its firmware is in the repo (firmware/).',
 }
 
 // Which are on, from the saved settings; before there were any, from the
@@ -29,11 +29,16 @@ export const OUTPUT_ABOUT = {
 export function outputsFrom(settings) {
   const saved = settings?.outputs
   if (saved && typeof saved === 'object') {
-    return { streamdeck: saved.streamdeck === true, external: saved.external === true, desktop: saved.desktop === true }
+    return {
+      streamdeck: saved.streamdeck === true,
+      external: saved.external === true,
+      desktop: saved.desktop === true,
+      esp32: saved.esp32 === true,
+    }
   }
   return settings?.mode === 'external'
-    ? { streamdeck: false, external: true, desktop: false }
-    : { streamdeck: true, external: false, desktop: false }
+    ? { streamdeck: false, external: true, desktop: false, esp32: false }
+    : { streamdeck: true, external: false, desktop: false, esp32: false }
 }
 
 // Where one shows right now, from the hub's state: { on, live, text },
@@ -53,6 +58,10 @@ export function outputStatus(state, output) {
     const screen = pickDesktopDisplay(state.displays ?? [], state.desktopDisplay ?? 'auto')
     if (screen) return { on, live: screen.name, text: `Showing on ${screen.name}` }
     return { on, live: null, text: "The Desktop's screen isn't plugged in" }
+  }
+  if (output === 'esp32') {
+    if (state.board?.connected) return { on, live: 'the desk board', text: 'Showing on the desk board' }
+    return { on, live: null, text: 'No desk board plugged in' }
   }
   const deck = state.deck ?? {}
   if (deck.connected) return { on, live: deck.product, text: `Showing on ${deck.product}` }

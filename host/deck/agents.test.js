@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { agentOf, layout, readAgents, YOUR_MOVE_MS } from './agents.js'
+import { isAgentSlot } from './layout.js'
 
 const NOW = 1_800_000_000_000
 const session = (over = {}) => ({
@@ -95,6 +96,24 @@ test('past the last key, the last key counts the rest and pages to them', () => 
   assert.equal(second.slots[14].more, 14)
   assert.equal(second.slots[14].asking, 0)
   assert.equal(layout(agents, 15, 2).page, 0, 'pages wrap around')
+})
+
+test('the "+" and usage keys take the empty keys from the last one back, never an agent\'s', () => {
+  const plus = { plus: true }
+  const usage = { usage: { lines: ['5H $1'] } }
+  let { slots } = layout([{ sid: 'a', seat: 0 }, { sid: 'z', seat: 14 }], 15, 0, [plus, usage])
+  assert.equal(slots[14].sid, 'z')
+  assert.equal(slots[13], plus)
+  assert.equal(slots[12], usage)
+  assert.equal(isAgentSlot(slots[0]), true)
+  for (const s of [slots[13], slots[12], slots[1], { more: 3 }]) assert.equal(isAgentSlot(s), false)
+  // A full deck has no room for them; a paged one shows none.
+  const full = Array.from({ length: 15 }, (_, i) => ({ sid: String(i), seat: i }))
+  ;({ slots } = layout(full.slice(0, 14), 15, 0, [plus, usage]))
+  assert.equal(slots[14], plus)
+  assert.equal(slots.includes(usage), false)
+  ;({ slots } = layout([...full, { sid: 'x', seat: 15 }], 15, 0, [plus, usage]))
+  assert.equal(slots.includes(plus), false)
 })
 
 test('readAgents joins live sessions with their mod lines and skips dead ones', () => {

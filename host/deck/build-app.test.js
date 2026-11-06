@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { ico, releaseName, shrink } from './build-app.js'
+import { ico, macSigning, notaryArgs, shrink } from './build-app.js'
+import { releaseName } from './releases.js'
 
 test('shrinking averages what each pixel covers, and keeps clear clear', () => {
   const src = new Uint8Array(4 * 4 * 4)
@@ -26,4 +27,33 @@ test('an .ico lists each image with its size and where it is', () => {
 test('the downloads keep one name per system, whatever the version', () => {
   assert.equal(releaseName('darwin', 'arm64'), 'Pixelings-mac-arm64.dmg')
   assert.equal(releaseName('win32', 'x64'), 'Pixelings-windows-x64-setup.exe')
+  assert.equal(releaseName('linux', 'x64'), 'Pixelings-linux-x64.tar.gz')
+})
+
+test('the Mac app is signed with a Developer ID when one is given, and notarized with an Apple ID too', () => {
+  assert.deepEqual(macSigning({}), {})
+  const identity = 'Developer ID Application: Invisionnaire LLC (ABCDE12345)'
+  assert.deepEqual(macSigning({ APPLE_SIGN_IDENTITY: identity }), { osxSign: { identity } })
+  assert.deepEqual(
+    macSigning({ APPLE_SIGN_IDENTITY: identity, APPLE_ID: 'me@example.com', APPLE_TEAM_ID: 'ABCDE12345', APPLE_APP_PASSWORD: 'pw' }),
+    { osxSign: { identity }, osxNotarize: { appleId: 'me@example.com', appleIdPassword: 'pw', teamId: 'ABCDE12345' } },
+  )
+  assert.equal(macSigning({ APPLE_SIGN_IDENTITY: identity, APPLE_ID: 'me@example.com' }).osxNotarize, undefined, 'half an Apple ID')
+  assert.deepEqual(
+    macSigning({ APPLE_SIGN_IDENTITY: identity, APPLE_API_KEY: '/k/AuthKey_X.p8', APPLE_API_KEY_ID: 'X', APPLE_API_ISSUER: 'iss' }).osxNotarize,
+    { appleApiKey: '/k/AuthKey_X.p8', appleApiKeyId: 'X', appleApiIssuer: 'iss' },
+    'an App Store Connect API key',
+  )
+})
+
+test('the disk image is notarized with the same key or Apple ID as the app', () => {
+  const identity = 'Developer ID Application: X (T)'
+  assert.equal(notaryArgs({}), null)
+  assert.equal(notaryArgs({ APPLE_SIGN_IDENTITY: identity }), null)
+  assert.deepEqual(notaryArgs({ APPLE_SIGN_IDENTITY: identity, APPLE_API_KEY: '/k.p8', APPLE_API_KEY_ID: 'K', APPLE_API_ISSUER: 'I' }), [
+    '--key', '/k.p8', '--key-id', 'K', '--issuer', 'I',
+  ])
+  assert.deepEqual(notaryArgs({ APPLE_SIGN_IDENTITY: identity, APPLE_ID: 'a@b.c', APPLE_TEAM_ID: 'T', APPLE_APP_PASSWORD: 'p' }), [
+    '--apple-id', 'a@b.c', '--team-id', 'T', '--password', 'p',
+  ])
 })

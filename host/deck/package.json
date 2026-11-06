@@ -12,19 +12,25 @@
     "screenshot": "PIXELINGS_PORT=47799 PIXELINGS_SNAPSHOT=../../docs/preview/pixelings-window.png electron .",
     "dist": "node build-app.js",
     "release": "node build-app.js --release",
-    "agents": "node export-agents.js"
+    "agents": "node export-agents.js",
+    "lint": "eslint .",
+    "smoke": "node smoke.js"
   },
   "engines": {
     "node": ">=20"
   },
   "dependencies": {
-    "@elgato-stream-deck/node": "7.8.0"
+    "@elgato-stream-deck/node": "7.8.0",
+    "serialport": "13.0.0"
   },
   "devDependencies": {
     "@electron/packager": "20.3.0",
-    "electron": "44.7.0"
+    "@eslint/js": "9.39.5",
+    "electron": "44.7.0",
+    "eslint": "9.39.5",
+    "globals": "17.14.0"
   },
-  "version": "0.1.3",
+  "version": "0.2.0",
   "productName": "Pixelings",
   "main": "main.js",
   "author": "Invisionnaire",

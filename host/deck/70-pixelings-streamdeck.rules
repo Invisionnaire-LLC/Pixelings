@@ -1,0 +1,6 @@
+# Lets Pixelings (and anything you run) use an Elgato Stream Deck without
+# root, on Linux. install-linux.sh puts it in /etc/udev/rules.d.
+SUBSYSTEM=="usb", ATTRS{idVendor}=="0fd9", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0fd9", MODE="0660", TAG+="uaccess"
+# The ESP32 desk board (Espressif's USB serial), for Pixelings' Desk Board.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="303a", ATTRS{idProduct}=="1001", MODE="0660", TAG+="uaccess"

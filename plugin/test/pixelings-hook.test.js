@@ -1,12 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { contextPct, handle, nextLine, windowFor } from '../hooks/pixelings-hook.js'
+import { contextPct, handle, nextLine, windowFor, withLock } from '../hooks/pixelings-hook.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const HOOK = path.join(here, '..', 'hooks', 'pixelings-hook.js')
@@ -138,6 +138,64 @@ test('handle writes one file per session, and removes it at the end', () => {
   assert.equal(JSON.parse(fs.readFileSync(path.join(dir, 'sid-2.hooks.json'), 'utf8')).ask, 'permission')
   handle(ev('SessionEnd'), NOW, dir)
   assert.equal(fs.existsSync(path.join(dir, 'sid-1.hooks.json')), false)
+})
+
+test('an event that started before the one on file does not write over it', () => {
+  const dir = tmp()
+  const file = path.join(dir, 'sid-1.hooks.json')
+  // The permission request's hook finished first; its PreToolUse, started
+  // a moment earlier, lands after it.
+  handle(ev('PermissionRequest', { tool_name: 'Bash' }), NOW + 5, dir)
+  handle(ev('PreToolUse', { tool_name: 'Bash' }), NOW, dir)
+  const line = JSON.parse(fs.readFileSync(file, 'utf8'))
+  assert.equal(line.mode, 'waiting')
+  assert.equal(line.ask, 'permission')
+  assert.deepEqual(fs.readdirSync(dir), ['sid-1.hooks.json'])
+  // A later one still does, and the session's end always removes it.
+  handle(ev('PostToolUse'), NOW + 10, dir)
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).mode, 'working')
+  handle(ev('SessionEnd'), NOW, dir)
+  assert.equal(fs.existsSync(file), false)
+})
+
+test('a lock is held while its work runs, then let go, and one left by a dead hook is taken over', () => {
+  const dir = tmp()
+  const file = path.join(dir, 'sid-1.hooks.json')
+  assert.equal(
+    withLock(file, () => fs.existsSync(`${file}.lock`)),
+    true,
+  )
+  assert.equal(fs.existsSync(`${file}.lock`), false)
+  fs.mkdirSync(`${file}.lock`)
+  const old = new Date(Date.now() - 60_000)
+  fs.utimesSync(`${file}.lock`, old, old)
+  assert.equal(
+    withLock(file, () => 'ran'),
+    'ran',
+  )
+  assert.equal(fs.existsSync(`${file}.lock`), false)
+})
+
+test('hooks run side by side end on the latest event, whatever order they finish in', async () => {
+  const dir = tmp()
+  const env = { ...process.env, PIXELINGS_SESSIONS_DIR: dir }
+  const run = event =>
+    new Promise((resolve, reject) => {
+      const child = execFile('node', [HOOK], { env }, err => (err ? reject(err) : resolve()))
+      child.stdin.end(JSON.stringify(event))
+    })
+  for (let round = 0; round < 5; round++) {
+    // Twelve tool calls, then the permission request, all at once.
+    const all = []
+    for (let i = 0; i < 12; i++) all.push(run(ev('PreToolUse', { tool_name: 'Bash' })))
+    await new Promise(r => setTimeout(r, 30))
+    all.push(run(ev('PermissionRequest', { tool_name: 'Bash' })))
+    await Promise.all(all)
+    const line = JSON.parse(fs.readFileSync(path.join(dir, 'sid-1.hooks.json'), 'utf8'))
+    assert.equal(line.ask, 'permission', `round ${round}`)
+    assert.deepEqual(fs.readdirSync(dir), ['sid-1.hooks.json'], 'no lock or temporary file left')
+    fs.rmSync(path.join(dir, 'sid-1.hooks.json'))
+  }
 })
 
 test('handle ignores a session id that is not a plain id', () => {
