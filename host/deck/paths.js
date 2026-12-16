@@ -48,6 +48,15 @@ export const codexDir = (env = process.env, home = os.homedir()) =>
 export const t3Dir = (env = process.env, home = os.homedir()) =>
   env.PIXELINGS_T3_DIR ?? path.join(env.T3CODE_HOME ?? path.join(home, '.t3'), 'userdata')
 
+// CodeForge's data folder (CODEFORGE_HOME, as CodeForge reads it).
+export function codeForgeDir(platform = process.platform, env = process.env, home = os.homedir()) {
+  const set = env.PIXELINGS_CODEFORGE_DIR ?? env.CODEFORGE_HOME
+  if (set) return set
+  if (platform === 'darwin') return path.join(home, 'Library', 'Application Support', 'CodeForge')
+  if (platform === 'win32') return path.join(env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local'), 'CodeForge')
+  return path.join(env.XDG_DATA_HOME ?? path.join(home, '.local', 'share'), 'codeforge')
+}
+
 // Grok Bot's own folder (Electron's userData for the "Grok Bot" app), where
 // it keeps its bots and their chats while it is open.
 export function grokBotDir(platform = process.platform, env = process.env, home = os.homedir()) {

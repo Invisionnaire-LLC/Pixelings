@@ -75,6 +75,7 @@ const APP_NAMES = {
   'codex-cli': 'Codex in a terminal',
   'grok-bot': 'Grok Bot',
   't3-code': 'T3 Code',
+  codeforge: 'CodeForge',
 }
 
 let state = { agents: [], deck: {}, brightness: 70, flash: DEFAULT_FLASHES, hideIdle: 120, agentStarted: false }

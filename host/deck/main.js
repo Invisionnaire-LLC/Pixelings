@@ -565,6 +565,7 @@ async function snapshot() {
     readAgents: now => demoAgents(now),
     readCodex: null,
     readGrokBot: null,
+    readCodeForge: null,
     castFile: path.join(dir, 'cast.json'),
     settingsFile: path.join(dir, 'settings.json'),
     rand: seeded(20261023),

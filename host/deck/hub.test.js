@@ -31,6 +31,7 @@ function makeHub(agents) {
   const hub = new Hub({
     readAgents: () => agents.map(a => ({ ...a })),
     readCodex: null,
+    readCodeForge: null,
     readGrokBot: null,
     castFile: path.join(dir, 'cast.json'),
     settingsFile: path.join(dir, 'settings.json'),
@@ -167,7 +168,7 @@ test('only questions flash until changed; each flash is set on its own, and save
 test('the question flash chosen before there were others carries over', () => {
   const dir = tmp()
   fs.writeFileSync(path.join(dir, 's.json'), JSON.stringify({ flashQuestions: false, flashStyle: 'frame', flashColor: 'pink' }))
-  const hub = new Hub({ readAgents: () => [], readCodex: null, readGrokBot: null, castFile: path.join(dir, 'c.json'), settingsFile: path.join(dir, 's.json') })
+  const hub = new Hub({ readAgents: () => [], readCodex: null, readCodeForge: null, readGrokBot: null, castFile: path.join(dir, 'c.json'), settingsFile: path.join(dir, 's.json') })
   assert.deepEqual(hub.flashSettings().question, { on: false, style: 'frame', color: 'pink', ...OPTS })
   hub.setFlash({ event: 'waiting', on: true })
   const saved = JSON.parse(fs.readFileSync(path.join(dir, 's.json')))
@@ -189,7 +190,7 @@ test('a flash change naming anything unknown is refused whole', () => {
 
 test('the farm is on automatic until a screen is chosen, and says so', () => {
   const dir = tmp()
-  const make = () => new Hub({ readAgents: () => [], readCodex: null, readGrokBot: null, castFile: path.join(dir, 'c.json'), settingsFile: path.join(dir, 's.json') })
+  const make = () => new Hub({ readAgents: () => [], readCodex: null, readCodeForge: null, readGrokBot: null, castFile: path.join(dir, 'c.json'), settingsFile: path.join(dir, 's.json') })
   const hub = make()
   assert.equal(hub.farmDisplay(), 'auto')
   const told = []
@@ -206,7 +207,7 @@ test('the farm is on automatic until a screen is chosen, and says so', () => {
 
 test('the Pixelings show on the Stream Deck until other displays are turned on, ones that are built', () => {
   const dir = tmp()
-  const make = () => new Hub({ readAgents: () => [], readCodex: null, readGrokBot: null, castFile: path.join(dir, 'c.json'), settingsFile: path.join(dir, 's.json') })
+  const make = () => new Hub({ readAgents: () => [], readCodex: null, readCodeForge: null, readGrokBot: null, castFile: path.join(dir, 'c.json'), settingsFile: path.join(dir, 's.json') })
   const hub = make()
   assert.deepEqual(hub.outputs(), { streamdeck: true, external: false, desktop: false, esp32: false })
   const told = []
@@ -225,7 +226,7 @@ test('the Pixelings show on the Stream Deck until other displays are turned on, 
 
 test("the farm's window is full screen until a window or a strip is chosen, and where it was left is kept", () => {
   const dir = tmp()
-  const make = () => new Hub({ readAgents: () => [], readCodex: null, readGrokBot: null, castFile: path.join(dir, 'c.json'), settingsFile: path.join(dir, 's.json') })
+  const make = () => new Hub({ readAgents: () => [], readCodex: null, readCodeForge: null, readGrokBot: null, castFile: path.join(dir, 'c.json'), settingsFile: path.join(dir, 's.json') })
   const hub = make()
   assert.equal(hub.farmWindow().size, 'full')
   let told = 0
@@ -242,7 +243,7 @@ test("the farm's window is full screen until a window or a strip is chosen, and 
 
 test('everyone lives on the farm until the office or the mall is chosen', () => {
   const dir = tmp()
-  const make = () => new Hub({ readAgents: () => [], readCodex: null, readGrokBot: null, castFile: path.join(dir, 'c.json'), settingsFile: path.join(dir, 's.json') })
+  const make = () => new Hub({ readAgents: () => [], readCodex: null, readCodeForge: null, readGrokBot: null, castFile: path.join(dir, 'c.json'), settingsFile: path.join(dir, 's.json') })
   const hub = make()
   assert.equal(hub.farmScene(), 'farm')
   for (const bad of ['moon', 1, null, {}]) assert.equal(hub.setFarmScene(bad), false)
@@ -362,7 +363,7 @@ test('the server serves the page and takes actions', async () => {
 })
 
 test("the app's own folder picker is used when given", async () => {
-  const hub = new Hub({ readAgents: () => [], readCodex: null, readGrokBot: null, castFile: path.join(tmp(), 'c.json'), settingsFile: path.join(tmp(), 's.json'), pickFolder: async () => '/picked' })
+  const hub = new Hub({ readAgents: () => [], readCodex: null, readCodeForge: null, readGrokBot: null, castFile: path.join(tmp(), 'c.json'), settingsFile: path.join(tmp(), 's.json'), pickFolder: async () => '/picked' })
   assert.equal(await hub.chooseFolder(), '/picked')
 })
 
@@ -371,6 +372,7 @@ test('Codex threads join the deck, seated and dressed like everyone, as a Codex 
   const hub = new Hub({
     readAgents: () => [agent('c1', { startedAt: 1 })],
     readCodex: () => [{ ...agent('x1', { startedAt: 2 }), tool: 'codex', app: 'codex-app', codexThread: '01a16b54-790d-7e43-b804-a7ec7aa1cab7' }],
+    readCodeForge: null,
     readGrokBot: null,
     castFile: path.join(dir, 'cast.json'),
     settingsFile: path.join(dir, 'settings.json'),
@@ -386,7 +388,7 @@ test('Codex threads join the deck, seated and dressed like everyone, as a Codex 
 
 test('a broken Codex reader leaves Claude Code sessions showing', () => {
   const dir = tmp()
-  const hub = new Hub({ readAgents: () => [agent('c1')], readCodex: () => { throw new Error('no') }, readGrokBot: null, castFile: path.join(dir, 'c.json'), settingsFile: path.join(dir, 's.json') })
+  const hub = new Hub({ readAgents: () => [agent('c1')], readCodex: () => { throw new Error('no') }, readCodeForge: null, readGrokBot: null, castFile: path.join(dir, 'c.json'), settingsFile: path.join(dir, 's.json') })
   hub.refresh()
   assert.equal(hub.agents.length, 1)
 })
@@ -434,6 +436,7 @@ test("pressing a terminal session shows its tab, or brings its terminal forward 
   const hub = new Hub({
     readAgents: () => [agent('g', { app: 'cli', cwd: '/x', title: 'Easel', host: GHOSTTY })],
     readCodex: null,
+    readCodeForge: null,
     readGrokBot: null,
     castFile: path.join(tmp(), 'c.json'),
     settingsFile: path.join(tmp(), 's.json'),
@@ -455,6 +458,7 @@ test('the hub gives every agent its host before the page sees them', () => {
   const hub = new Hub({
     readAgents: () => [agent('h', { pid: 42 })],
     readCodex: null,
+    readCodeForge: null,
     readGrokBot: null,
     castFile: path.join(tmp(), 'c.json'),
     settingsFile: path.join(tmp(), 's.json'),
@@ -466,6 +470,7 @@ test('the hub gives every agent its host before the page sees them', () => {
   const broken = new Hub({
     readAgents: () => [agent('h')],
     readCodex: null,
+    readCodeForge: null,
     readGrokBot: null,
     castFile: path.join(tmp(), 'c.json'),
     settingsFile: path.join(tmp(), 's.json'),
@@ -473,6 +478,31 @@ test('the hub gives every agent its host before the page sees them', () => {
   })
   broken.refresh()
   assert.equal(broken.agents.length, 1, 'still on the deck')
+})
+
+test("a CodeForge thread's key opens it in CodeForge", () => {
+  const id = 'thr_01a27d2b-12ec-705a-9505-8affaa9af99a'
+  assert.deepEqual(openTarget({ app: 'codeforge', codeForgeThread: id, cwd: '/x' }), { url: `codeforge://thread/${id}` })
+  assert.deepEqual(openTarget({ app: 'codeforge', codeForgeThread: '../evil', cwd: '/x' }), { path: '/x' })
+})
+
+test("CodeForge's threads take the place of the sessions it runs", () => {
+  const dir = tmp()
+  let read = () => ({ agents: [agent('thr_1')], sids: new Set(['c1', 'x1']), pids: new Set([77]) })
+  const hub = new Hub({
+    readAgents: () => [agent('c1'), agent('c2'), agent('new', { pid: 77 })],
+    readCodex: () => [agent('x1'), agent('x2')],
+    readGrokBot: null,
+    readCodeForge: (...args) => read(...args),
+    hosts: null,
+    castFile: path.join(dir, 'c.json'),
+    settingsFile: path.join(dir, 's.json'),
+  })
+  hub.refresh()
+  assert.deepEqual(hub.live().sort(), ['c2', 'thr_1', 'x2'])
+  read = () => { throw new Error('no') }
+  hub.refresh()
+  assert.deepEqual(hub.live().sort(), ['c1', 'c2', 'new', 'x1', 'x2'])
 })
 
 test("a T3 Code thread's key opens it in T3 Code", () => {
@@ -490,6 +520,7 @@ test('Grok Bot bots join the deck, seated like everyone, each in its own shape a
   const hub = new Hub({
     readAgents: () => [agent('c1', { startedAt: 1 })],
     readCodex: null,
+    readCodeForge: null,
     readGrokBot: () => [bot()],
     castFile: path.join(dir, 'cast.json'),
     settingsFile: path.join(dir, 'settings.json'),
@@ -505,7 +536,7 @@ test('Grok Bot bots join the deck, seated like everyone, each in its own shape a
 
 test('a broken Grok Bot reader leaves the rest showing', () => {
   const dir = tmp()
-  const hub = new Hub({ readAgents: () => [agent('c1')], readCodex: null, readGrokBot: () => { throw new Error('no') }, castFile: path.join(dir, 'c.json'), settingsFile: path.join(dir, 's.json') })
+  const hub = new Hub({ readAgents: () => [agent('c1')], readCodex: null, readCodeForge: null, readGrokBot: () => { throw new Error('no') }, castFile: path.join(dir, 'c.json'), settingsFile: path.join(dir, 's.json') })
   hub.refresh()
   assert.equal(hub.agents.length, 1)
 })
@@ -531,6 +562,7 @@ test('an agent idle longer than the time chosen leaves the deck; waiting on you 
         agent('idle-old', { kind: 'idle', since: NOW - 9 * H }),
       ],
       readCodex: (now, opts) => (codexAsked.push(opts.keepMs), []),
+      readCodeForge: null,
       readGrokBot: null,
       castFile: path.join(dir, 'cast.json'),
       settingsFile: path.join(dir, 'settings.json'),
@@ -571,6 +603,7 @@ test('agents started by other agents get keys only when asked for, and the Grok 
     new Hub({
       readAgents: () => [agent('mine', { startedAt: 1 }), agent('sdk', { startedAt: 2, byAgent: true })],
       readCodex: () => [{ ...agent('made', { startedAt: 3 }), tool: 'codex', byAgent: true }],
+      readCodeForge: null,
       readGrokBot: (now, opts) => (asked.push(opts.botWork), []),
       castFile: path.join(dir, 'cast.json'),
       settingsFile: path.join(dir, 'settings.json'),
@@ -634,6 +667,7 @@ test('notifications for asking: on until turned off, kept in the settings', () =
   const again = new Hub({
     readAgents: () => [],
     readCodex: null,
+    readCodeForge: null,
     readGrokBot: null,
     castFile: path.join(dir, 'cast.json'),
     settingsFile: path.join(dir, 'settings.json'),

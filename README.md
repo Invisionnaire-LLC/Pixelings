@@ -101,7 +101,7 @@ day, how long each agent spent working, waiting for you, asking and
 compacting (a month is kept), and Claude Code's usage.
 
 A key press opens that session in its own app (Claude, VS Code, Cursor,
-T3 Code, Codex or Grok Bot), or its own tab for a session in a terminal
+T3 Code, CodeForge, Codex or Grok Bot), or its own tab for a session in a terminal
 (Ghostty, Terminal or iTerm2, inside tmux too; on a Mac). The first press
 in each terminal asks you to let Pixelings control it; without that, the
 terminal still comes to the front.
@@ -114,6 +114,7 @@ Claude Code ── hooks (pixelings plugin) ──▶ one small file per session
 ~/.claude/sessions (which sessions are running) ───────┤
 ~/.t3 (which T3 Code thread each session is) ──────────┤
 ~/.codex/sessions (Codex's own session logs) ──────────┤
+CodeForge's database (its threads, read only) ─────────┤
 Grok Bot app's saved bot list and chats ───────────────┤
                                                        ▼
                                        Pixelings ──▶ Stream Deck keys
@@ -121,6 +122,9 @@ Grok Bot app's saved bot list and chats ─────────────�
 ```
 
 - The plugin's hooks run in the background, so Claude never waits on them.
+- CodeForge threads, Claude Code or Codex on any of its accounts, need no
+  plugin: they show while CodeForge is open, and one you settle or archive
+  there leaves the deck.
 - Grok Bot's working state is a guess, and its context isn't known.
 - Agents started by scripts, the Agent SDK or other agents are hidden unless
   you turn on **Show agents started by other agents** in **Settings → Agents**.

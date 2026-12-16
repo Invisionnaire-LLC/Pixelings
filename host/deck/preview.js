@@ -6,10 +6,11 @@
 import fs from 'node:fs'
 
 import { layout, readAgents } from './agents.js'
+import { CodeForgeThreads } from './codeforge.js'
 import { castFor, loadCast, newLook } from './cast.js'
 import { CodexSessions } from './codex.js'
 import { GrokBotSessions } from './grokbot.js'
-import { speciesOf } from './hub.js'
+import { speciesOf, withCodeForge } from './hub.js'
 import { demoCast } from './demo.js'
 import { asBuffer, encodePng } from './png.js'
 import { renderKey, renderScene, SIZE } from './render.js'
@@ -45,7 +46,7 @@ if (args.includes('--scenes')) agents = SCENES.map((scene, i) => ({ scene, seed:
 else if (args.includes('--wardrobe')) agents = wardrobe(now)
 else if (args.includes('--sample')) agents = demoCast(now)
 else {
-  agents = [...readAgents(now), ...new CodexSessions().read(now), ...new GrokBotSessions().read(now)]
+  agents = withCodeForge([...readAgents(now), ...new CodexSessions().read(now), ...new GrokBotSessions().read(now)], new CodeForgeThreads().read(now))
   // In memory only: the app owns the saved cast.
   const { cast } = castFor(
     [...agents].sort((a, b) => (a.startedAt ?? 0) - (b.startedAt ?? 0)).map(a => a.sid),

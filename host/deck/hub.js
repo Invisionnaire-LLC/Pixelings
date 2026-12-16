@@ -17,6 +17,7 @@ import { CodexSessions } from './codex.js'
 import { GrokBotSessions } from './grokbot.js'
 import { History } from './history.js'
 import { focuser, Hosts, TERMINALS } from './host.js'
+import { CodeForgeThreads } from './codeforge.js'
 import { BUILT_OUTPUTS, desktopSizeFrom, FARM_SIZES, farmWindowFrom, outputsFrom, STRIP_EDGES, STRIP_HEIGHTS } from './mode.js'
 import { dirs } from './paths.js'
 import { DEFAULT_FLASHES, enabledFlashes, FLASH_COLORS, FLASH_EVENTS, FLASH_OPTIONS, FLASH_STYLES } from './render.js'
@@ -28,6 +29,7 @@ const LOCAL_ID = /^local_[A-Za-z0-9-]{1,64}$/
 const CODEX_ID = /^[0-9a-f-]{36}$/
 const GROKBOT_ID = /^[0-9a-f-]{36}$/
 const T3_ID = /^[0-9a-f-]{36}$/
+const CODEFORGE_ID = /^thr_[0-9a-f-]{36}$/
 const VSCODE_ID = /^[0-9a-f-]{36}$/
 // How long VS Code is given to bring a folder's window to the front before
 // the Claude extension's link, which goes to the window in front, follows.
@@ -37,7 +39,7 @@ export const IDLE_CHOICES = [1, 60, 120, 180, 240, 300, 'never']
 // A finished turn waits on you this long before it counts as idle (as in
 // agents.js); a Codex thread is read for that long on top.
 const YOUR_MOVE_MS = 30 * 60 * 1000
-// "Never" for a Codex thread, which has no process to say it closed.
+// "Never" for a Codex or CodeForge thread, which has no process to say it closed.
 const CODEX_NEVER_MS = 24 * 60 * 60 * 1000
 
 // The link scheme of each editor built on VS Code, by its host (host.js).
@@ -73,6 +75,8 @@ export function openTarget(agent) {
   if (agent.app === 't3-code' && T3_ID.test(agent.t3Env ?? '') && T3_ID.test(agent.t3Thread ?? '')) {
     return { url: `t3code://threads/${agent.t3Env}/${agent.t3Thread}` }
   }
+  // A CodeForge thread: CodeForge's own link to it.
+  if (agent.app === 'codeforge' && CODEFORGE_ID.test(agent.codeForgeThread ?? '')) return { url: `codeforge://thread/${agent.codeForgeThread}` }
   const host = agent.host
   if (agent.app === 'claude-vscode' && agent.cwd) {
     // Cursor runs the same extension, and opens by its own links.
@@ -109,6 +113,13 @@ export function hiddenIdle(agent, now, hideMs) {
   return agent.kind === 'idle' && now - (agent.idleSince ?? agent.since ?? 0) >= hideMs
 }
 
+// `agents` with CodeForge's threads (codeforge.js) in place of the Claude
+// Code and Codex sessions it runs them in.
+export function withCodeForge(agents, forge) {
+  if (!forge) return agents
+  return [...agents.filter(a => !forge.sids.has(a.sid) && !forge.pids.has(a.pid)), ...forge.agents]
+}
+
 // Who an agent is on his key, by the tool his session runs in.
 export function speciesOf(agent) {
   if (agent.tool === 'grokbot') return { species: 'grokbot', shape: agent.shape, color: agent.color }
@@ -138,6 +149,8 @@ export class Hub extends EventEmitter {
     readCodex,
     // Grok Bot's bots (from the Grok Bot app unless given); none when null.
     readGrokBot,
+    // CodeForge's threads (from its database unless given); none when null.
+    readCodeForge,
     castFile = CAST_FILE,
     settingsFile = SETTINGS_FILE,
     exec = execFile,
@@ -161,6 +174,10 @@ export class Hub extends EventEmitter {
       const grok = new GrokBotSessions()
       this.readGrokBot = (now, opts) => grok.read(now, opts)
     } else this.readGrokBot = readGrokBot
+    if (readCodeForge === undefined) {
+      const codeForge = new CodeForgeThreads()
+      this.readCodeForge = (now, opts) => codeForge.read(now, opts)
+    } else this.readCodeForge = readCodeForge
     this.castFile = castFile
     this.settingsFile = settingsFile
     this.exec = exec
@@ -208,10 +225,11 @@ export class Hub extends EventEmitter {
   // Reads the sessions again, casts newcomers, and tells the page if
   // anything it shows changed.
   refresh(now = Date.now()) {
+    const hide = this.hideIdleMs()
+    const keepMs = Number.isFinite(hide) ? YOUR_MOVE_MS + hide : CODEX_NEVER_MS
     let codex = []
     try {
-      const hide = this.hideIdleMs()
-      codex = this.readCodex?.(now, { keepMs: Number.isFinite(hide) ? YOUR_MOVE_MS + hide : CODEX_NEVER_MS }) ?? []
+      codex = this.readCodex?.(now, { keepMs }) ?? []
     } catch {
       // Codex's logs unreadable for now: Claude Code's sessions still show.
     }
@@ -221,7 +239,13 @@ export class Hub extends EventEmitter {
     } catch {
       // Grok Bot's files unreadable for now: the rest still show.
     }
-    const all = [...this.readAgents(now), ...codex, ...grok]
+    let forge = null
+    try {
+      forge = this.readCodeForge?.(now, { keepMs }) ?? null
+    } catch {
+      // CodeForge's database unreadable for now: the rest still show.
+    }
+    const all = withCodeForge([...this.readAgents(now), ...codex, ...grok], forge)
     const dismissed = this.keepDismissed(all)
     // Idle a while, he leaves the deck (Hide Idle Agents After); started by
     // another agent, he is not on it unless asked for; dismissed, he is

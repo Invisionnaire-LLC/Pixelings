@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+1. CodeForge threads — *requested by Adrian*
+   - Every thread running in CodeForge, Claude Code or Codex on any of its accounts, is now a Pixeling with its title, its context, and what it is doing: working, compacting, asking permission or a question, or your move. Press its key to open that thread in CodeForge. There's nothing to set up. Threads show while CodeForge is open, and one you settle or archive there leaves the deck.
+
 ## v0.2.0 — 2026-11-05
 
 1. VS Code sessions open themselves, not just their folder — *requested by Adrian*

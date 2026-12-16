@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 
 import { sessionsDir as hookSessionsDir } from '../../plugin/hooks/pixelings-hook.js'
-import { claudeDir, codexDir, dirs, grokBotDir, sessionsDir, t3Dir } from './paths.js'
+import { claudeDir, codeForgeDir, codexDir, dirs, grokBotDir, sessionsDir, t3Dir } from './paths.js'
 
 const HOME = '/home/me'
 
@@ -34,6 +34,13 @@ test("T3 Code's folder follows T3CODE_HOME", () => {
   assert.equal(t3Dir({}, HOME), path.join(HOME, '.t3', 'userdata'))
   assert.equal(t3Dir({ T3CODE_HOME: '/t' }, HOME), path.join('/t', 'userdata'))
   assert.equal(t3Dir({ PIXELINGS_T3_DIR: '/p' }, HOME), '/p')
+})
+
+test("CodeForge's folder is its data folder on each system", () => {
+  assert.equal(codeForgeDir('darwin', {}, HOME), path.join(HOME, 'Library', 'Application Support', 'CodeForge'))
+  assert.equal(codeForgeDir('win32', { LOCALAPPDATA: 'C:\\L' }, HOME), path.join('C:\\L', 'CodeForge'))
+  assert.equal(codeForgeDir('linux', {}, HOME), path.join(HOME, '.local', 'share', 'codeforge'))
+  assert.equal(codeForgeDir('darwin', { CODEFORGE_HOME: '/c' }, HOME), '/c')
 })
 
 test("Grok Bot's folder is the app's own data folder on each system", () => {
